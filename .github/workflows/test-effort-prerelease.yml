@@ -1,0 +1,29 @@
+# The effort prerelease's versions (effort-prerelease/), in a throwaway Rush repository against a
+# fake `npm view`: which packages, x.y.(z+1)-<slug>.<n>, the change files kept, the slugs refused.
+# See test/effort-prerelease/run.sh.
+name: Test effort-prerelease
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - effort-prerelease/**
+      - test/effort-prerelease/**
+      - .github/workflows/test-effort-prerelease.yml
+  push:
+    branches: [main]
+    paths:
+      - effort-prerelease/**
+      - test/effort-prerelease/**
+      - .github/workflows/test-effort-prerelease.yml
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: test/effort-prerelease/run.sh

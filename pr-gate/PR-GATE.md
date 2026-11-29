@@ -165,6 +165,13 @@ A job further down that `needs: test` and has an `if:` of its own must spell out
 its status (`!cancelled() && needs.test.result == 'success' && …`). An implicit
 `success()` treats a skipped job anywhere up the chain as not succeeded.
 
+**A refused PR (PG-D8)** fails the gate's step, so the gate's job fails. A job that
+`needs` it with `if: needs.gate.outputs.run == 'true'` is then skipped, and a required
+check accepts "skipped". So give the gate step `continue-on-error: true`, an output
+`refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}`, run the check job
+when it is `true` too, and fail that job's first step then, as library-ci.yml and
+app-ci.yml do.
+
 ## The cache every PR reads
 
 A cache is scoped to the ref that saved it. A PR reads its own, its base's and

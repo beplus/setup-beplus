@@ -32,8 +32,12 @@
 # way, or that has none, calls this on stage and prod only with `libraries: false`: its promotion
 # then carries the docs package alone.
 #
-# The caller triggers on every push to dev, stage and prod, with no `paths` filter (see `plan`); on
-# any other branch this does nothing.
+# The caller triggers on every push to dev, stage and prod, with no `paths` filter (see `plan`), and
+# on every push to effort/** for an effort's prereleases (`prerelease`, AR-D14); on any other branch
+# this does nothing.
+#
+#   effort/<slug>  publishes x.y.(z+1)-<slug>.<n> of each package its change files release, under the
+#                  dist-tag <slug>: never committed, the change files kept for dev's real release.
 #
 #   uses: beplus/setup-beplus/.github/workflows/library-publish.yml@v2
 #   with:
@@ -639,6 +643,174 @@ jobs:
               .addHeading('📝 Release Notes')
               .addRaw(allReleaseNotes)
               .write();
+
+  # `prerelease` publishes an effort branch's prereleases (AR-D14 of "Agents review agents"), on every push to
+  # effort/<slug> — the caller adds `effort/**` to its push branches. Each package the branch's change files release
+  # gets x.y.(z+1)-<slug>.<n> (effort-prerelease/): written into its package.json here, never committed, and
+  # `rush version --bump` never runs, so the change files stay for dev's real release. They go to GitHub Packages and
+  # dev's CodeArtifact under the dist-tag <slug>, never `dev` or `latest`: an install that names no tag never gets
+  # one. No tags, no GitHub releases, no changelog. The job claims the `dev` environment (its CodeArtifact and its
+  # npm-publishing role), so that environment's deployment branches must admit effort/**.
+  prerelease:
+    name: Prerelease on ${{ github.ref_name }}
+    if: >-
+      inputs.libraries && startsWith(github.ref_name, 'effort/')
+      && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: publish packages'))
+    runs-on: ubuntu-latest
+
+    environment: dev
+
+    # One at a time per effort: two runs at once would count the same n.
+    concurrency:
+      group: library-prerelease-${{ github.ref_name }}
+      cancel-in-progress: false
+
+    env:
+      BE_ENVIRONMENT: ${{ vars.BE_ENVIRONMENT }}
+      BE_PACKAGES: ${{ inputs.packages }}
+
+    steps:
+      # The effort branch as it is now: a run that waited behind another releases what was merged since.
+      - name: Checkout the effort branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Cache Rush and pnpm
+        uses: actions/cache@v4
+        with:
+          path: |
+            common/temp
+            ~/.rush
+            ~/.pnpm-store
+          key: ${{ runner.os }}-rush-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
+          restore-keys: |
+            ${{ runner.os }}-rush-
+
+      # dev's role: an effort's prereleases go to dev's CodeArtifact.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-dev-npm-publishing
+          aws-region: us-east-1
+
+      - uses: beplus/setup-beplus/cli@v2
+        env:
+          BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
+          BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}
+        with:
+          BE_CLI_VERSION: ${{ vars.BE_CLI_VERSION }}
+          BE_NPM_AUTH: true
+
+      - name: Install the Dependencies
+        run: node ./common/scripts/install-run-rush.js install
+
+      - name: Authenticate with AWS CodeArtifact
+        run: |
+          if [ -z "${BE_ENVIRONMENT}" ]; then
+            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the 'dev' GitHub environment."
+            exit 1
+          fi
+          beplus aws codeartifact auth --env "${BE_ENVIRONMENT}"
+
+      - name: Build packages
+        env:
+          PUBLISH_TO: ${{ inputs.publish-to }}
+        run: |
+          # shellcheck disable=SC2086 # the selectors are words: --to @beplus/docs --to …
+          node ./common/scripts/install-run-rush.js rebuild $PUBLISH_TO --verbose
+
+      # GitHub Packages, which every release reaches first: the versions n counts past.
+      - name: Read GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npmrc="${RUNNER_TEMP}/.npmrc-github"
+          # The token stays in the environment: npm expands ${NODE_AUTH_TOKEN} itself.
+          # shellcheck disable=SC2016
+          printf '%s\n' "@${GITHUB_REPOSITORY_OWNER}:registry=https://npm.pkg.github.com" '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "${npmrc}"
+          echo "BE_GITHUB_NPMRC=${npmrc}" >> "$GITHUB_ENV"
+
+      - name: Prerelease versions
+        id: versions
+        uses: beplus/setup-beplus/effort-prerelease@v2
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          userconfig: ${{ env.BE_GITHUB_NPMRC }}
+
+      # Packs every package whose version a registry lacks: the prereleases just written.
+      - name: Prepare packages
+        if: steps.versions.outputs.count != '0'
+        run: |
+          PACKAGES_DIR="${GITHUB_WORKSPACE}/.packages"
+          rm -rf "$PACKAGES_DIR"
+          mkdir -p "$PACKAGES_DIR"
+          echo "BE_PACKAGES_DIR=$PACKAGES_DIR" >> "$GITHUB_ENV"
+          node ./common/scripts/install-run-rush.js publish \
+            --pack \
+            --include-all \
+            --publish \
+            --release-folder "$PACKAGES_DIR"
+
+      - name: Check the tarballs carry no sourcemaps
+        if: steps.versions.outputs.count != '0'
+        run: |
+          failed=0
+          for file in "$BE_PACKAGES_DIR"/*.tgz; do
+            [ -f "$file" ] || continue
+            maps=$(tar -tzf "$file" | grep -E '\.map$' || true)
+            if [ -n "$maps" ]; then
+              echo "::error::$(basename "$file") ships sourcemaps; add \"!**/*.map\" to its package.json files (or *.map to its .npmignore):"
+              echo "$maps"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      # Only the prereleases: a tarball of any other version is one this run did not make, and is left.
+      - name: Publish to GitHub Packages, then CodeArtifact, under the effort's dist-tag
+        if: steps.versions.outputs.count != '0'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLUG: ${{ steps.versions.outputs.slug }}
+          PRERELEASES: ${{ steps.versions.outputs.packages }}
+        run: |
+          set -euo pipefail
+          npmrc="$BE_GITHUB_NPMRC"
+          published() {
+            local out
+            if out=$(npm view "$1" version "${@:2}" 2>&1); then [ -n "$out" ]; return; fi
+            echo "$out" | grep -q E404 && return 1
+            echo "::error::Cannot tell whether $1 is published: $out"; exit 1
+          }
+          wanted="$(jq -r '.[] | "\(.name)@\(.version)"' <<< "$PRERELEASES")"
+          for file in "$BE_PACKAGES_DIR"/*.tgz; do
+            [ -f "$file" ] || continue
+            spec=$(tar -xOzf "$file" package/package.json | jq -r '"\(.name)@\(.version)"')
+            grep -qxF "$spec" <<< "$wanted" || { echo "Leaving $spec: not one of this run's prereleases"; continue; }
+            if published "$spec" --userconfig "${npmrc}"; then
+              echo "Skipping $spec: already in GitHub Packages"
+            else
+              echo "Publishing $spec to GitHub Packages (dist-tag $SLUG)"
+              npm publish "$file" --tag "$SLUG" --userconfig "${npmrc}"
+            fi
+            if published "$spec"; then
+              echo "Skipping $spec: already in CodeArtifact"
+            else
+              echo "Publishing $spec to CodeArtifact (dist-tag $SLUG)"
+              npm publish "$file" --tag "$SLUG"
+            fi
+          done
+          {
+            echo "### Published under the dist-tag \`$SLUG\`"
+            echo
+            jq -r '.[] | "- `\(.name)@\(.version)`"' <<< "$PRERELEASES"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # stage and prod build nothing. Every version they publish is fetched from GitHub Packages, where
   # dev published it, and published byte for byte to this environment's CodeArtifact:

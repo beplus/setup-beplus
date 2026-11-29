@@ -77,7 +77,7 @@ jobs:
 # .github/workflows/publish.yml — dev releases, stage and prod promote
 on:
   push:
-    branches: [dev, stage, prod] # no `paths`: see "No paths filter" below
+    branches: [dev, stage, prod, "effort/**"] # no `paths`: see "No paths filter" below
 jobs:
   publish:
     uses: beplus/setup-beplus/.github/workflows/library-publish.yml@v2
@@ -184,7 +184,20 @@ and stage and prod publish those same bytes — never a build of their own:
   filter's work instead: it checks out only `common/changes` and decides in seconds
   whether there is anything to release (force, change files, or dev on a version
   commit), so a push with nothing to release never installs or builds.
-- **Other branches.** The workflow does nothing on any branch but these three.
+- **Effort branches** (AR-D14 of "Agents review agents"). A push to `effort/<slug>`
+  publishes a prerelease of every package the branch's change files release:
+  `x.y.(z+1)-<slug>.<n>` (`effort-prerelease/`), to GitHub Packages and dev's
+  CodeArtifact under the dist-tag `<slug>`, never `dev` or `latest`. Nothing is
+  committed, `rush version --bump` never runs, and no tag or release is made, so the
+  change files stay for dev's real release, which picks the bump the author chose. `n`
+  is one past the highest `-<slug>.<n>` of that `x.y.z` in GitHub Packages, so each
+  merge into the branch is a new version. A caller opts in by adding `effort/**` to
+  its push branches. The job claims the `dev` environment (its role and its
+  CodeArtifact), so that environment's deployment branches must admit `effort/**`.
+  A product pins the prerelease on its own effort branch; the PR gate refuses it in a
+  PR into `dev` (PG-D8).
+- **Other branches.** The workflow does nothing on any branch but these three and
+  `effort/**`.
 - **`promote`** is how a caller opted in while the older per-environment pipeline
   still existed. It is ignored now; drop it when you next touch the caller.
 
