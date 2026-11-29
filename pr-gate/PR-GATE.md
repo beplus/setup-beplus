@@ -21,7 +21,7 @@ So about 47% ran for nothing. The library repositories had the opposite
 problem: `ci.yml` ran on PRs into `dev` only, so a stack's bottom PR ran and its
 top never did.
 
-## The rules (PG-D1 to PG-D7; say if one is wrong)
+## The rules (PG-D1 to PG-D8; say if one is wrong)
 
 - **PG-D1: A draft runs nothing.** Agents open drafts, test each branch locally,
   link the stack, then mark the PRs ready. `ready_for_review` starts the run.
@@ -78,6 +78,31 @@ top never did.
   would skip the one run that covers the stack. **Turning the gate on means
   removing the caller's `pull_request` `paths:`/`branches:` filter**, and
   passing the paths as `gate-paths` where the workflow takes them.
+
+- **PG-D8: dev never takes an open effort's prerelease** (AR-D14 of "Agents review
+  agents"). An effort branch (`effort/<slug>`) publishes `x.y.(z+1)-<slug>.<n>` under
+  the dist-tag `<slug>` (`effort-prerelease/`), and a product working on that effort
+  pins it. Landing in `dev`, the pin must be the library's real `x.y.z`. So the gate's
+  `pins` step refuses a stack whose root is `pins-base` (`dev`) while any
+  `package.json` (none under `node_modules` or `common/temp`) or Rush's
+  `common-versions.json` pins a version whose prerelease id is an open effort's slug.
+  - **"Open"** is the simplest rule that holds: an `effort/<id>` branch exists in
+    **this** repository, or is the PR's own head. An effort has its branch in every
+    repository it works in (AR-D1), so a product pinning an effort's prerelease is in
+    that effort and has the branch. A slug with no branch here (an effort that landed,
+    or one this repository is not in) passes. The pinned package's own repository is
+    not asked: a package's name does not say which repository it lives in.
+  - **`next` is never an effort's**, and is not looked up: libraries still on
+    `next.N` are untouched. `effort-prerelease` refuses `next` (and `latest`, `dev`,
+    `stage`, `prod`, `catch-up`) as a slug.
+  - **It fails closed**, unlike PG-D6: a pin whose effort GitHub would not look up
+    refuses the PR too. Only a prerelease pin reaches the lookup, and the gate
+    guards `dev`.
+  - **Where it runs:** the stack's top (its tree holds every PR below it), never a
+    draft or a PR the top covers. With no `projects` or `paths`, it checks out the
+    `package.json` files alone (sparse, depth 1). The step fails, so the gate's job
+    fails; library-ci.yml and app-ci.yml then fail their check job, so a required
+    check never reads "skipped" for a refused PR. Off: `prerelease-pins: false`.
 
 ## Rolling it out
 

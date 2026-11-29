@@ -2,7 +2,8 @@ name: "beplus PR gate"
 description: >-
   Decides whether a pull request's checks run: never on a draft; in a stack, only on the
   top ready PR (its tree holds every change below it; a draft above covers nothing); and, given projects or paths, only when
-  the stack changes one of them. Every other event runs. One mechanism for every beplus
+  the stack changes one of them. Every other event runs. A stack into dev that pins an open
+  effort's prerelease is refused. One mechanism for every beplus
   estate's workflows (app-ci, library-ci, docs-pages, db-migrations-pr, infra-diff, and a
   repository's own).
 
@@ -21,6 +22,14 @@ description: >-
 #      base, which for the top of a stack is the PR below) says whether any of them is
 #      impacted — through its dependencies and the lockfile, as Rush computes it. With
 #      `paths`, a changed file matching one of them. Files in `always` run everything.
+#
+#   4. A PR into dev never pins an open effort's prerelease (AR-D14). An effort branch
+#      (effort/<slug>) publishes x.y.(z+1)-<slug>.<n> under the dist-tag <slug>, and a
+#      product on that branch pins it. Landing in dev, the pin must be the library's real
+#      x.y.z: the top of a stack whose root is dev is refused while it pins a version whose
+#      prerelease id is the slug of an open effort, one whose effort/<slug> branch exists in
+#      this repository (an effort has its branch in every repository it works in, AR-D1).
+#      `next` (libraries still on next.N) is never an effort's.
 #
 # It fails open: if GitHub cannot be asked (no `pull-requests: read`), or Rush cannot
 # answer, the checks run, with a warning saying why.
@@ -66,6 +75,17 @@ inputs:
     description: "Node.js for Rush, with `projects` (rush.json's nodeSupportedVersionRange holds it)."
     required: false
     default: "22.14"
+  prerelease-pins:
+    description: >-
+      `true` (the default): a PR whose stack leaves from `pins-base` is refused (the step
+      fails) while any package.json or common-versions.json pins a version whose
+      prerelease id names an open effort (an `effort/<id>` branch here). `false`: no check.
+    required: false
+    default: "true"
+  pins-base:
+    description: "The branch the pin check guards: a stack whose root is this one (`dev`)."
+    required: false
+    default: dev
   github-token:
     description: "A token that reads the repository's pull requests (`pull-requests: read`)."
     required: false
@@ -81,6 +101,9 @@ outputs:
   root:
     description: "The branch the stack leaves from (`dev`, `main`, `_versions/…`), on a pull request."
     value: ${{ steps.stack.outputs.root }}
+  refused:
+    description: "The pins of open efforts' prereleases that refused the PR, one per line; empty when none did."
+    value: ${{ steps.pins.outputs.refused }}
 
 runs:
   using: composite
@@ -183,10 +206,83 @@ runs:
         persist-credentials: false
 
     - name: Node for Rush
-      if: steps.stack.outputs.decided == 'false' && inputs.projects != ''
+      if: >-
+        steps.stack.outputs.decided == 'false' && (inputs.projects != ''
+        || (inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base))
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
+
+    # The pins alone, when nothing above fetched the tree: the package.json files of the top's head.
+    - name: Fetch the pins
+      if: >-
+        steps.stack.outputs.decided == 'false' && inputs.projects == '' && inputs.paths == ''
+        && inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 1
+        filter: blob:none
+        sparse-checkout: |
+          **/package.json
+          common/config/rush/common-versions.json
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+
+    # A stack into dev pins no open effort's prerelease (AR-D14): its top's tree holds every PR
+    # below it. A pin whose effort cannot be looked up refuses too: a gate that guards dev fails
+    # closed, unlike the decisions above, and only a prerelease pin ever reaches the lookup.
+    - name: No open effort's prerelease pinned
+      id: pins
+      if: >-
+        steps.stack.outputs.decided == 'false' && inputs.prerelease-pins == 'true'
+        && steps.stack.outputs.root == inputs.pins-base
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        BASE: ${{ inputs.pins-base }}
+        SCRIPT: ${{ github.action_path }}/prerelease-pins.mjs
+      run: |
+        set -uo pipefail
+        if ! pins="$(node "$SCRIPT" .)"; then
+          echo "::error title=PR gate::Could not read the repository's pins; #$NUMBER is refused until they can be read."
+          echo "refused=unreadable" >> "$GITHUB_OUTPUT"
+          exit 1
+        fi
+        declare -A open=()
+        refused=""
+        while IFS=$'\t' read -r file name spec id; do
+          [[ -n "$file" && "$id" != next ]] || continue
+          if [[ -z "${open[$id]+x}" ]]; then
+            if [[ "$HEAD_REF" == "effort/$id" ]]; then
+              open[$id]=yes
+            elif gh api "repos/$REPO/branches/effort%2F$id" --silent 2>/tmp/pr-gate-pins.err; then
+              open[$id]=yes
+            elif grep -q 'HTTP 404' /tmp/pr-gate-pins.err; then
+              open[$id]=no
+            else
+              open[$id]=unknown
+            fi
+          fi
+          case "${open[$id]}" in
+            yes)
+              refused+="$file: $name $spec (effort/$id is open)"$'\n'
+              echo "::error file=$file,title=PR gate::$name $spec is effort/$id's prerelease. Pin its real version before #$NUMBER lands in $BASE." ;;
+            unknown)
+              refused+="$file: $name $spec (could not tell whether effort/$id is open)"$'\n'
+              echo "::error file=$file,title=PR gate::$name $spec: could not tell whether effort/$id is open ($(head -c 200 /tmp/pr-gate-pins.err)). Give the workflow contents: read." ;;
+          esac
+        done <<< "$pins"
+        if [[ -n "$refused" ]]; then
+          { echo "refused<<PINS"; printf '%s' "$refused"; echo "PINS"; } >> "$GITHUB_OUTPUT"
+          { echo "### PR gate: refused"; echo; echo "#$NUMBER lands in $BASE, and pins an open effort's prerelease:"; echo; printf '%s' "$refused" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
+        echo "refused=" >> "$GITHUB_OUTPUT"
+        echo "#$NUMBER pins no open effort's prerelease."
 
     - name: Decide
       id: decide

@@ -1,0 +1,74 @@
+name: "beplus effort prerelease"
+description: >-
+  An effort branch's prerelease versions (AR-D14): each package its change files release gets
+  x.y.(z+1)-<slug>.<n>, written into its package.json in this checkout only. No `rush version
+  --bump`, nothing committed: the change files stay for the real release on dev. Then
+  library-publish.yml packs and publishes them under the dist-tag <slug>.
+
+# Why a mode of its own (README, "Effort prereleases"):
+#
+#   - dev publishes real versions on each landing; each effort branch (effort/<slug>) publishes
+#     its own prereleases on each merge into it, so parallel efforts never share one next.N.
+#   - `rush version --bump` deletes the change files. An effort's prerelease must leave them,
+#     so dev's release still reads them and picks the bump the author chose.
+#   - n is one past the highest -<slug>.<n> of that x.y.z in the registry: every merge into
+#     the effort branch is a new version, and a lock-step policy's packages share it.
+
+inputs:
+  slug:
+    description: >-
+      The effort's slug: its dist-tag and prerelease identifier. Default: the branch's name
+      after `effort/`.
+    required: false
+    default: ""
+  userconfig:
+    description: >-
+      An npmrc whose registry has every version published so far (GitHub Packages, which a
+      release reaches first). Empty: npm's own configuration.
+    required: false
+    default: ""
+
+outputs:
+  slug:
+    description: "The slug the versions carry."
+    value: ${{ steps.versions.outputs.slug }}
+  n:
+    description: "The prerelease number of this run."
+    value: ${{ steps.versions.outputs.n }}
+  packages:
+    description: 'JSON: [{ "name", "folder", "version" }], every package that gets a prerelease. Empty list: nothing to publish.'
+    value: ${{ steps.versions.outputs.packages }}
+  count:
+    description: "How many packages get a prerelease."
+    value: ${{ steps.versions.outputs.count }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prerelease versions from the change files
+      id: versions
+      shell: bash
+      env:
+        SLUG: ${{ inputs.slug }}
+        REF_NAME: ${{ github.ref_name }}
+        USERCONFIG: ${{ inputs.userconfig }}
+        SCRIPT: ${{ github.action_path }}/prerelease.mjs
+      run: |
+        set -euo pipefail
+        slug="$SLUG"
+        if [[ -z "$slug" ]]; then
+          [[ "$REF_NAME" == effort/* ]] || { echo "::error title=Effort prerelease::$REF_NAME is not an effort branch (effort/<slug>), and no slug was given."; exit 1; }
+          slug="${REF_NAME#effort/}"
+        fi
+        said="$(node "$SCRIPT" --slug "$slug" ${USERCONFIG:+--userconfig "$USERCONFIG"})"
+        echo "slug=$(jq -r .slug <<< "$said")" >> "$GITHUB_OUTPUT"
+        echo "n=$(jq -r .n <<< "$said")" >> "$GITHUB_OUTPUT"
+        echo "packages=$(jq -c .packages <<< "$said")" >> "$GITHUB_OUTPUT"
+        echo "count=$(jq '.packages | length' <<< "$said")" >> "$GITHUB_OUTPUT"
+        {
+          echo "### Effort prerelease: $slug"
+          echo
+          jq -r '.packages[] | "- `\(.name)@\(.version)`"' <<< "$said"
+          jq -e '.packages | length > 0' <<< "$said" > /dev/null || echo "Nothing to release: no change file asks for one."
+        } >> "$GITHUB_STEP_SUMMARY"
+        jq -r '.packages[] | "\(.name)@\(.version)"' <<< "$said"
