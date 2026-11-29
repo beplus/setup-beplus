@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The PR gate's two scripts (pr-gate/action.yml: `stack`, `decide`), run against a fake `gh`
+# The PR gate's scripts (pr-gate/action.yml: `stack`, `decide`; `pins` in pins.sh), run against a fake `gh`
 # and a throwaway git repository. Needs bash ≥ 4, git and yq. Rush's impact is not run here
 # (it needs a Rush repository); the paths, `always` and the fail-open answers are.
 #
@@ -159,6 +159,10 @@ decide "a workflow change runs whatever the paths" "" "packages/apps/console/*" 
 : > "$out"
 GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=true RUN=false REASON=draft bash "$work/decide.sh" > /dev/null 2>&1
 expect "an answer the stack step gave stands" run false "$out"
+
+# The prerelease-pin check (AR-D14) has its own cases.
+echo
+"$here/pins.sh" || failures=$((failures + 1))
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures case(s) failed."

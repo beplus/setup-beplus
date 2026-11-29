@@ -30,7 +30,8 @@ Configures Git for secure operations using a GitHub App token.
 ### [`pr-gate`](./pr-gate/PR-GATE.md)
 Decides whether a pull request's checks run: never on a draft, only on the top PR
 of a stack (its tree holds every PR below it), and only when the stack impacts the
-Rush projects (or changes the paths) the check reads. Every reusable workflow below
+Rush projects (or changes the paths) the check reads. A stack into `dev` that pins an
+open effort's prerelease is refused (PG-D8). Every reusable workflow below
 takes it as `pr-gate: true`, off by default. See [PR-GATE.md](./pr-gate/PR-GATE.md).
 
 ```yaml
@@ -38,6 +39,21 @@ takes it as `pr-gate: true`, off by default. See [PR-GATE.md](./pr-gate/PR-GATE.
   uses: beplus/setup-beplus/pr-gate@v2
   with:
     projects: "@bepluscloud/console"
+```
+
+### [`effort-prerelease`](./effort-prerelease/action.yml)
+An effort branch's prerelease versions (AR-D14): every package its change files
+release gets `x.y.(z+1)-<slug>.<n>`, written into its `package.json` in the
+checkout only. `rush version --bump` never runs and nothing is committed, so the
+change files stay for the real release on `dev`. `n` is one past the highest
+`-<slug>.<n>` of that `x.y.z` in the registry. library-publish.yml's `prerelease`
+job runs it on a push to `effort/**`, then publishes under the dist-tag `<slug>`.
+
+```yaml
+- id: versions
+  uses: beplus/setup-beplus/effort-prerelease@v2
+  with:
+    userconfig: ${{ runner.temp }}/.npmrc-github
 ```
 
 ### Reusable workflows
