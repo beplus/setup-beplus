@@ -109,9 +109,13 @@ jobs:
     outputs:
       run: ${{ steps.gate.outputs.run }}
       root: ${{ steps.gate.outputs.root }}
+      # The gate refused the PR (PG-D8: it pins an open effort's prerelease), or failed: the
+      # check below runs and fails, so a required check never reads "skipped" for it.
+      refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
     steps:
       - id: gate
         uses: beplus/setup-beplus/pr-gate@v2
+        continue-on-error: true
         with:
           stack: top-only
 
@@ -119,7 +123,7 @@ jobs:
     name: Validate Changes
     needs: gate
     # Without the gate (skipped), always; with it, its answer.
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true' || needs.gate.outputs.refused == 'true') }}
     runs-on: ubuntu-latest
 
     # The environment of the branch the stack leaves from: a stack's top PR is based on
@@ -131,6 +135,12 @@ jobs:
       BE_PACKAGES: ${{ inputs.packages }}
 
     steps:
+      - name: Refused by the PR gate
+        if: needs.gate.outputs.refused == 'true'
+        run: |
+          echo "::error title=PR gate::The PR gate refused this PR (its job says why: a pin of an open effort's prerelease, PG-D8)."
+          exit 1
+
       - name: Checkout monorepo
         uses: actions/checkout@v4
         with:

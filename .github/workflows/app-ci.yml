@@ -184,6 +184,9 @@ jobs:
       directory: ${{ steps.project.outputs.directory }}
       database: ${{ steps.project.outputs.database }}
       run: ${{ steps.gate.outputs.run || 'true' }}
+      # The gate refused the PR (PG-D8: it pins an open effort's prerelease), or failed: `checks`
+      # runs and fails, so a required check never reads "skipped" for it.
+      refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -297,6 +300,7 @@ jobs:
         id: gate
         if: inputs.pr-gate
         uses: beplus/setup-beplus/pr-gate@v2
+        continue-on-error: true
         with:
           stack: top-only
           projects: ${{ inputs.gate-paths == '' && inputs.project || '' }}
@@ -336,6 +340,12 @@ jobs:
           --health-retries 20
 
     steps:
+      - name: Refused by the PR gate
+        if: needs.plan.outputs.refused == 'true'
+        run: |
+          echo "::error title=PR gate::The PR gate refused this PR (the plan job says why: a pin of an open effort's prerelease, PG-D8)."
+          exit 1
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v6
