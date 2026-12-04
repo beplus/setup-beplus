@@ -45,7 +45,8 @@
 #
 # The jobs:
 #
-#   plan          reads the package's version and checks the tag names it (`<tag-prefix><version>`),
+#   plan          on a tag, refuses one whose commit the repository's default branch does not hold.
+#                 Reads the package's version and checks the tag names it (`<tag-prefix><version>`),
 #                 and decides which platforms build.
 #   build-mac     on a tag. Claims `environment` for its secrets: the npm token, fastlane's match
 #                 password, the App Store Connect key, and the GitHub App that reads the match store
@@ -69,7 +70,11 @@
 #                 so build-windows hands over what the check reads.
 #   publish       on a tag. Claims NO environment: the release role trusts the tag's subject
 #                 (`repo:<owner>/<repo>:ref:refs/tags/<tag-prefix>*`), but a job that claims an
-#                 environment presents `…:environment:<name>` instead. It uploads the installers
+#                 environment presents `…:environment:<name>` instead. The role should also pin
+#                 `job_workflow_ref` to this file at the ref the caller uses
+#                 (`beplus/setup-beplus/.github/workflows/desktop-release.yml@refs/tags/v2`): then a
+#                 workflow the tag's commit brings along can't take it, and nothing publishes
+#                 without plan's checks. It uploads the installers
 #                 first and the manifests last, so no installed copy is offered a file that is not
 #                 there yet. Then it reads the feed back. A version is published once: publish
 #                 refuses a tag whose files are already in the bucket.
@@ -275,6 +280,26 @@ jobs:
       windows: ${{ steps.plan.outputs.windows }}
       linux: ${{ steps.plan.outputs.linux }}
     steps:
+      # A tag releases only what the default branch holds (bepluscloud security INF-3): a tag on a
+      # commit nobody merged would ship it, signed, to every installed copy. The branch comes from
+      # the event, never from an input: the caller's file is the tag's own, written by whoever
+      # pushed the tag.
+      - name: The tag's commit is on the default branch
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${DEFAULT_BRANCH}...${GITHUB_SHA}" --jq .status)
+          case "$status" in
+            behind|identical) echo "${GITHUB_REF_NAME} is on ${GITHUB_SHA}, which ${DEFAULT_BRANCH} holds." ;;
+            *)
+              echo "::error::${GITHUB_REF_NAME} is on ${GITHUB_SHA}, which ${DEFAULT_BRANCH} does not hold (${status}). Tag a commit that is merged into ${DEFAULT_BRANCH}."
+              exit 1
+              ;;
+          esac
+
       - uses: actions/checkout@v4
         with:
           sparse-checkout: ${{ inputs.app-dir }}/package.json

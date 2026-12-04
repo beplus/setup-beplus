@@ -564,8 +564,10 @@ jobs:
 Every estate's caller is this file, with its own `with:` values: bepluscloud's,
 Mountaineer's and MRKIT's differ in nothing else.
 
-- **plan** reads `app-dir`'s package.json version, refuses a tag that is not
-  `<tag-prefix><version>`, and decides which platforms build.
+- **plan** refuses a tag whose commit the repository's default branch does not
+  hold (from the event, never an input), reads `app-dir`'s package.json version,
+  refuses a tag that is not `<tag-prefix><version>`, and decides which platforms
+  build.
 - **build-mac** (on a tag) claims `environment` for its secrets and builds both
   architectures in one electron-builder run, signed and notarized through the
   package's fastlane `build` lane, from the match store `signing-repo`
@@ -586,6 +588,13 @@ Mountaineer's and MRKIT's differ in nothing else.
   trusts the tag's subject. It refuses a version already in the bucket, uploads
   the installers immutable and then each platform's manifest uncached, and reads
   the feed back.
+- **The release role** should trust the tag's subject only together with
+  `job_workflow_ref` =
+  `beplus/setup-beplus/.github/workflows/desktop-release.yml@refs/tags/v2` (the
+  ref the caller uses), and reach only its `s3-prefix/*` in the bucket. Then a
+  workflow that a tag's commit brings along can't take the role, and nothing
+  publishes without plan's checks. bepluscloud's role does this
+  (`packages/aws/desktop`).
 - **Run workflow** (any branch) packs Windows unsigned and Linux for a try,
   keeps them as the run's artifacts `windows-try` and `linux-try`, and
   publishes nothing.
