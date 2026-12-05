@@ -188,7 +188,7 @@ jobs:
       publish: ${{ steps.publish.outputs.publish }}
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Decide whether this run publishes
         id: publish
@@ -211,7 +211,7 @@ jobs:
       - name: Ask Pages where the site lives
         id: pages
         if: steps.publish.outputs.publish == 'true'
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
 
       # The projects the brand bar switches between, asked of GitHub rather than kept in the engine:
       # a new portal is then in this site's switcher the next time this site is built, and one that
@@ -235,7 +235,7 @@ jobs:
         if: steps.app.outputs.ready == 'true'
         # A token the App cannot have is a switcher out of date, not a site that cannot be published.
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.BE_GITHUB_APP_ID }}
           private-key: ${{ secrets.BE_GITHUB_APP_PRIVATE_KEY }}
@@ -283,7 +283,7 @@ jobs:
           fi
           jq -r '.[] | "\(.name)\t\(.href)"' <<< "$list"
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -379,7 +379,7 @@ jobs:
       # The docs package is still packed from the real build, not from the redirects.
       - name: Keep the real build for the docs package
         if: inputs.redirect-to != '' && steps.publish.outputs.publish == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: docs-site-built
           path: ${{ inputs.working-directory }}/docs-site-built
@@ -387,7 +387,7 @@ jobs:
 
       - name: Upload the site
         if: steps.publish.outputs.publish == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: ${{ inputs.working-directory }}/${{ inputs.output }}
 
@@ -409,7 +409,7 @@ jobs:
     steps:
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
 
   package:
     name: Publish the docs package
@@ -430,7 +430,7 @@ jobs:
     steps:
       # The site the build job uploaded for Pages: the same bytes Pages serves.
       - name: Fetch the built site
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           # A retired site uploads redirects to Pages, and its real build beside them.
           name: ${{ inputs.redirect-to != '' && 'docs-site-built' || 'github-pages' }}
@@ -442,7 +442,7 @@ jobs:
           if [ -f artifact/artifact.tar ]; then tar -xf artifact/artifact.tar -C site; else cp -R artifact/. site/; fi
           test -f site/manifest.json || { echo "::error::The site has no manifest.json — is it a beplus docs site?"; exit 1; }
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -458,7 +458,7 @@ jobs:
             echo "has=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         if: steps.role.outputs.has == 'true'
         with:
           role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ inputs.package-environment }}-npm-publishing
@@ -545,7 +545,7 @@ jobs:
       # Its own role, not the npm plane's: bepluscloud/ai's packages/aws/base (BEDocsStack) trusts this
       # job only (job_workflow_ref, at @v2), of a repository of this owner, in the GitHub environment
       # named for the account's environment. It lists, reads and writes the bucket, and reads its name.
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         if: steps.role.outputs.has == 'true' && inputs.docs-bucket
         with:
           role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-docs-publish

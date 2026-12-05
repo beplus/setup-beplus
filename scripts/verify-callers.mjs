@@ -74,6 +74,14 @@ const loadYaml = (roots) => {
   process.exit(2);
 };
 
+/**
+ * A shared workflow as the copies it replaced would read it. Its third-party actions are pinned by
+ * commit (bepluscloud security CI-10: `actions/checkout@<sha> # v4.4.0`), where the copies named the
+ * major tag (`@v4`): reading the pin as that tag keeps a pin from counting as a change of behaviour.
+ * test/pins.sh is what holds the pins themselves.
+ */
+const readShared = (path) => readFileSync(path, 'utf8').replace(/@[0-9a-f]{40}[ \t]+#[ \t]*(v\d+)(?:\.\d+)*\b[^\n]*/g, '@$1');
+
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 1e8 });
 
 /** JSON with sorted keys: two parsed YAML values are equal iff this is. */
@@ -96,7 +104,7 @@ const libraries = (ORG) => {
 
   const shared = Object.fromEntries(
     ['library-ci', 'library-publish'].map((n) => [
-      n, YAML.parse(readFileSync(join(HERE, '.github', 'workflows', `${n}.yml`), 'utf8')),
+      n, YAML.parse(readShared(join(HERE, '.github', 'workflows', `${n}.yml`))),
     ]),
   );
 
@@ -306,7 +314,7 @@ const infraDiff = (argv) => {
     join(HERE, '..', '..', 'bepluscloud', 'ai'),
   ]);
 
-  const sharedRaw = readFileSync(join(HERE, WORKFLOW), 'utf8');
+  const sharedRaw = readShared(join(HERE, WORKFLOW));
   const shared = YAML.parse(sharedRaw);
   let divergent = 0;
   const totals = { identical: 0, derived: 0, intended: 0, added: 0, divergent: 0 };
@@ -823,7 +831,7 @@ const databaseWorkflows = (argv) => {
   const totals = { identical: 0, derived: 0, intended: 0, added: 0, removed: 0, behaviour: 0, divergent: 0 };
 
   for (const name of DB_WORKFLOWS) {
-    sharedRaw[name] = readFileSync(join(HERE, '.github', 'workflows', `${name}.yml`), 'utf8');
+    sharedRaw[name] = readShared(join(HERE, '.github', 'workflows', `${name}.yml`));
     shared[name] = YAML.parse(sharedRaw[name]);
     console.log(`${name}.yml (shared)`);
     const failures = dbSafety(name, shared[name], sharedRaw[name]);

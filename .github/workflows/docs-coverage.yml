@@ -99,11 +99,11 @@ jobs:
       pull-requests: write
     steps:
       # The whole history: the gate reads the base's docs-coverage.json and diffs the change against it.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -145,7 +145,7 @@ jobs:
       # One comment per docs config, edited on every push: sticky by a marker that names it.
       - name: Say it on the pull request
         if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           DIR: ${{ inputs.working-directory }}
         with:

@@ -1,0 +1,39 @@
+# What CI takes from outside, held to a commit or a checksum (bepluscloud security CI-10): every action
+# the shared workflows and actions use is pinned by commit (test/pins.sh), and app-ci's `secrets` job
+# installs its pinned gitleaks, refuses a wrong checksum, and scans what a stack adds since it left its
+# root, redacted (test/app-ci/secrets.sh). The `cli` action's pinned `be` is test-cli.yml's `be-pin`.
+name: Test supply chain
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/**
+      - "*/action.yml"
+      - test/pins.sh
+      - test/app-ci/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/**
+      - "*/action.yml"
+      - test/pins.sh
+      - test/app-ci/**
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: test/pins.sh
+
+  secret-scan:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: test/app-ci/secrets.sh

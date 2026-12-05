@@ -198,7 +198,7 @@ runs:
     # What the stack changes, from where it left its root, by git and Rush.
     - name: Fetch the stack's history
       if: steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.paths != '')
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: ${{ github.event.pull_request.head.sha }}
         fetch-depth: 0
@@ -209,7 +209,7 @@ runs:
       if: >-
         steps.stack.outputs.decided == 'false' && (inputs.projects != ''
         || (inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base))
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version: ${{ inputs.node-version }}
 
@@ -218,7 +218,7 @@ runs:
       if: >-
         steps.stack.outputs.decided == 'false' && inputs.projects == '' && inputs.paths == ''
         && inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         ref: ${{ github.event.pull_request.head.sha }}
         fetch-depth: 1

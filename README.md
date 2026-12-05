@@ -14,6 +14,12 @@ A repository without a pin gets `latest` and a warning that it floats; see
 plugins the CLI does not bundle, each at an exact version; see
 [Plugins](./cli/README.md#plugins).
 
+`be` itself comes from one commit of beplus/be (`BE_COMMIT` in `cli/action.yml`) and is
+installed only when its sha256 is `BE_SHA256`; nothing is read from a branch or piped into
+bash. To move to a newer `be`, set both from its release commit:
+`git -C <beplus/be> show <commit>:bin/be | shasum -a 256`. `be` then checks the CLI's
+tarball against the release's SHA256SUMS.
+
 ```yaml
 - uses: beplus/setup-beplus/cli@v2
   with:
@@ -382,6 +388,7 @@ jobs:
 | `node-version` | `22.14` | |
 | `timeout-minutes` | `40` | The checks job's |
 | `uix-check` | `false` | Runs `uix-check` (the bin of `@beplus/uix` 0.66.0+) as the first check; see below |
+| `secret-scan` | `true` | gitleaks over the stack's new commits, in a job of its own; see below |
 
 **`uix-check: true`** runs the View checks of One View in the app's CI:
 `uix.view-on-uix`, `uix.view-definition`, `uix.filter-coverage`,
@@ -409,6 +416,17 @@ profile adopts.
         npm run check:i18n
         npm run typecheck
 ```
+
+**`secret-scan`** (on unless turned off) runs gitleaks in a job of its own,
+`<caller job> / secrets`, gated like `checks`. It scans the commits the stack adds
+since it left its root (`dev`), so in a stack the top PR's run covers the PRs
+below it; a push scans the pushed commits. gitleaks is a pinned release, checked
+by its sha256, and its findings are redacted: each is an annotation with its rule,
+file, line, commit and fingerprint, never the value. A false positive (a test's
+fake key) is allowed on its line with a `gitleaks:allow` comment, or by its
+fingerprint in the repository's `.gitleaksignore`; a `.gitleaks.toml` at the root
+is the repository's own config. It reads no secret. A repository with several
+app-ci callers turns it off on all but one, so one stack is scanned once.
 
 The check is named `<caller job> / checks` (`console / checks`). It reaches no
 database but its own service, reads no connection secret and assumes no AWS
@@ -696,6 +714,16 @@ the caller's own, so nothing passes them: a repository's, organization's or
 and otherwise the app's `fastlane/.env.default` stands (the beplus team).
 build-mac stops before the build when neither names one. Without it, match
 fails late with `fatal: '' is not a valid branch name`.
+
+### Pinned by commit
+
+Every action the shared workflows and actions use is pinned by commit, with its
+version as the line's comment (`actions/checkout@<sha> # v4.4.0`): a tag can be
+moved to other code, a commit cannot (bepluscloud security CI-10). This
+repository's own actions are the exception, which callers pin by its major tag
+(`@v2`). `test/pins.sh` (Test supply chain) fails a `uses:` that is neither. To
+move an action, take the commit its new tag names (`git ls-remote --tags
+https://github.com/<owner>/<repo>`) and write both.
 
 ---
 

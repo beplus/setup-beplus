@@ -300,7 +300,7 @@ jobs:
               ;;
           esac
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           sparse-checkout: ${{ inputs.app-dir }}/package.json
           sparse-checkout-cone-mode: false
@@ -385,7 +385,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The Apple team signs the app and names the match store's branch (the Matchfile's git_branch).
       # The caller's variables BE_APPLE_DEVELOPER_TEAM_ID and BE_APPLE_DEVELOPER_TEAM_NAME win when set
@@ -417,7 +417,7 @@ jobs:
           [ "$missing" = 0 ] || exit 1
           echo "Apple team: $team_name ($team_id)"
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -531,14 +531,14 @@ jobs:
 
       - name: Keep the smoke test's picture
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-mac
           path: ${{ runner.temp }}/smoke-mac.png
           if-no-files-found: ignore
 
       - name: Hand the release files to publish
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-mac
           path: |
@@ -584,9 +584,9 @@ jobs:
           done
           exit "$missing"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -661,7 +661,7 @@ jobs:
       # What `beplus electron check win` reads, for check-windows: both architectures' exe, the
       # installer and latest.yml. The .ico is the checkout's. Under release/, as electron-builder wrote it.
       - name: Hand the pack to its check
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-pack
           path: |
@@ -691,7 +691,7 @@ jobs:
 
       - name: Keep the smoke test's picture
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-windows
           path: ${{ runner.temp }}/smoke-windows.png
@@ -699,7 +699,7 @@ jobs:
 
       - name: Hand the installer over for a try
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-try
           path: ${{ inputs.app-dir }}/release/${{ inputs.product }}-Setup-*.exe
@@ -708,7 +708,7 @@ jobs:
 
       - name: Hand the release files to publish
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-windows
           path: |
@@ -730,9 +730,9 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       EXECUTABLE: ${{ needs.plan.outputs.executable }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -823,7 +823,7 @@ jobs:
 
       - name: Keep the smoke tests' pictures
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-linux
           path: ${{ runner.temp }}/smoke-linux-*.png
@@ -831,7 +831,7 @@ jobs:
 
       - name: Hand the files over for a try
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-try
           path: |
@@ -843,7 +843,7 @@ jobs:
 
       - name: Hand the release files to publish
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux
           path: |
@@ -865,9 +865,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -880,7 +880,7 @@ jobs:
           BE_CLI_PLUGINS: ${{ env.BE_ELECTRON_PLUGIN }}
 
       - name: Windows' pack
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-pack
           path: ${{ inputs.app-dir }}/release
@@ -912,26 +912,26 @@ jobs:
     steps:
       - name: The Mac's files
         if: needs.build-mac.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-mac
           path: release
 
       - name: Windows' files
         if: needs.build-windows.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-windows
           path: release
 
       - name: Linux's files
         if: needs.build-linux.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-linux
           path: release
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ inputs.release-role }}
           aws-region: ${{ inputs.aws-region }}
