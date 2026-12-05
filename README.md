@@ -462,6 +462,44 @@ for GitHub Packages, as its publish workflow does. A caller that does not cannot
 start the workflow at all, its Pages deploy included: grant it before moving `v2`
 past a docs-pages.yml that asks for it.
 
+`docs-bucket: true` also publishes the site to the environment's **docs bucket**
+(One CMS P7b, PD-D5), where the console and docs.beplus.io read product docs
+from: the same build, cut once per audience (`public`, `customers`, `internal`,
+by each page's `visibility`) at the product's version (`site.version`,
+`site.versionFrom`, else the latest tag), and uploaded by `beplus docs publish`
+(CLI ≥ 2.44.0) as `<product>/<version>/<audience>.tgz`, then `release.json`,
+which docs-server registers. A version already there with the same bytes is
+skipped; other bytes are refused — a version's docs do not change. The bucket
+steps take their own role, `github-actions-<owner>-docs-publish`, which the
+environment's account trusts for this job only (bepluscloud/ai's
+`packages/aws/base`, BEDocsStack), never the npm plane's. It is off until the
+account has the bucket (`/be/<env>/docs/bucket/name`) and that role.
+
+The **docs gate** is `docs-coverage.yml`: on every pull request it counts how
+much of the repository's surface — the exports, operations, commands and
+settings the docs config's `surface` lists — its pages cover (`beplus-docs
+coverage`, `@beplus/docs-build >= 1.0.0-next.23`), and keeps one comment on the
+pull request with the coverage, its change and the items the change touched
+with no docs:
+
+```yaml
+jobs:
+  docs-coverage:
+    uses: beplus/setup-beplus/.github/workflows/docs-coverage.yml@v2
+    permissions:
+      contents: read
+      pull-requests: write
+    secrets: inherit
+    with:
+      working-directory: packages/sites/portal
+```
+
+It fails a pull request only when coverage drops below the base's committed
+`docs-coverage.json`, or — once that file says `locked: true`, which the update
+that reaches 100% sets — when an item changed and no page covering it did (or
+`beplus-docs ack <id> --reason "…"` says why none needs to), or an item is not
+covered. The base's file decides, never the head's.
+
 To retire a site, set `redirect-to` to where its pages now live
 (`https://app.beplus.cloud/products/beplus/<id>/docs/`). The build runs as
 before and still publishes the docs package, but Pages then serves a page per

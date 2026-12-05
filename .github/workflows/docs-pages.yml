@@ -110,6 +110,16 @@ on:
         required: false
         type: string
         default: "dev"
+      docs-bucket:
+        description: >-
+          Also publish the site to the environment's docs bucket (One CMS P7b, PD-D5): one package
+          per audience (`beplus-docs package --audience all`, at the product's version: `site.version`,
+          `site.versionFrom`, else the latest tag), uploaded by `beplus docs publish` (CLI ≥ 2.44.0)
+          to `/be/<env>/docs/bucket/name`, as the role `github-actions-<owner>-docs-publish`. Off
+          until the environment's account has both (bepluscloud/ai packages/aws/base, BEDocsStack).
+        required: false
+        type: boolean
+        default: false
       docs-build-version:
         description: "The @beplus/docs-build that packs the site (any version packs a build from an older engine)."
         required: false
@@ -527,4 +537,33 @@ jobs:
             echo "- **Pages**: $(node -p "require('./docs-package/bundle.json').files.filter((f) => f.route).length")"
             echo "- **Size**: $(du -sh docs-package | cut -f1)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The docs bucket (PD-D5): the same built site, cut once per audience — public, customers,
+      # internal — at the product's version, and uploaded keyed <product>/<version>/<audience>.tgz.
+      # A version already there with the same bytes is skipped; other bytes are refused, since a
+      # version's docs do not change (a docs fix rides the product's next release).
+      # Its own role, not the npm plane's: bepluscloud/ai's packages/aws/base (BEDocsStack) trusts this
+      # job only (job_workflow_ref, at @v2), of a repository of this owner, in the GitHub environment
+      # named for the account's environment. It lists, reads and writes the bucket, and reads its name.
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.role.outputs.has == 'true' && inputs.docs-bucket
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-docs-publish
+          aws-region: us-east-1
+
+      - name: Pack one package per audience
+        if: steps.role.outputs.has == 'true' && inputs.docs-bucket
+        env:
+          DOCS_BUILD: ${{ inputs.docs-build-version }}
+        run: |
+          npx -y -p "@beplus/docs-build@${DOCS_BUILD}" beplus-docs package \
+            --from site --out docs-packages/folders --tgz docs-packages/docs.tgz \
+            --audience all --version auto --commit "$GITHUB_SHA"
+
+      - name: Publish them to the docs bucket
+        if: steps.role.outputs.has == 'true' && inputs.docs-bucket
+        run: |
+          set -euo pipefail
+          beplus docs publish --from docs-packages --env "${BE_ENVIRONMENT}" 2>&1 | tee docs-publish.log
+          { echo "### Docs bucket"; echo; echo '```'; cat docs-publish.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
