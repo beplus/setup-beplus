@@ -469,9 +469,11 @@ by each page's `visibility`) at the product's version (`site.version`,
 `site.versionFrom`, else the latest tag), and uploaded by `beplus docs publish`
 (CLI ≥ 2.44.0) as `<product>/<version>/<audience>.tgz`, then `release.json`,
 which docs-server registers. A version already there with the same bytes is
-skipped; other bytes are refused — a version's docs do not change. It is off
-until the environment has the bucket (`/be/<env>/docs/bucket/name`) and the
-npm-publishing role may write it.
+skipped; other bytes are refused — a version's docs do not change. The bucket
+steps take their own role, `github-actions-<owner>-docs-publish`, which the
+environment's account trusts for this job only (bepluscloud/ai's
+`packages/aws/base`, BEDocsStack), never the npm plane's. It is off until the
+account has the bucket (`/be/<env>/docs/bucket/name`) and that role.
 
 The **docs gate** is `docs-coverage.yml`: on every pull request it counts how
 much of the repository's surface — the exports, operations, commands and

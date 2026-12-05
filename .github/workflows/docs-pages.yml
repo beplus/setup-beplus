@@ -115,8 +115,8 @@ on:
           Also publish the site to the environment's docs bucket (One CMS P7b, PD-D5): one package
           per audience (`beplus-docs package --audience all`, at the product's version: `site.version`,
           `site.versionFrom`, else the latest tag), uploaded by `beplus docs publish` (CLI ≥ 2.44.0)
-          to `/be/<env>/docs/bucket/name`. Off until the environment has the bucket and the
-          npm-publishing role may write it.
+          to `/be/<env>/docs/bucket/name`, as the role `github-actions-<owner>-docs-publish`. Off
+          until the environment's account has both (bepluscloud/ai packages/aws/base, BEDocsStack).
         required: false
         type: boolean
         default: false
@@ -542,6 +542,15 @@ jobs:
       # internal — at the product's version, and uploaded keyed <product>/<version>/<audience>.tgz.
       # A version already there with the same bytes is skipped; other bytes are refused, since a
       # version's docs do not change (a docs fix rides the product's next release).
+      # Its own role, not the npm plane's: bepluscloud/ai's packages/aws/base (BEDocsStack) trusts this
+      # job only (job_workflow_ref, at @v2), of a repository of this owner, in the GitHub environment
+      # named for the account's environment. It lists, reads and writes the bucket, and reads its name.
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.role.outputs.has == 'true' && inputs.docs-bucket
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-docs-publish
+          aws-region: us-east-1
+
       - name: Pack one package per audience
         if: steps.role.outputs.has == 'true' && inputs.docs-bucket
         env:
