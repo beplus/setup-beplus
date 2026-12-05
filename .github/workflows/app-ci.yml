@@ -42,7 +42,14 @@
 #      summary lists every check with its result and time. With `uix-check: true`,
 #      the first check is `uix-check`, the bin of the project's own @beplus/uix:
 #      the View checks against the repository's guidelines/uix.md and
-#      uix-ratchet.json.
+#      uix-ratchet.json;
+#   7. `secrets` (its own job, with `secret-scan`, the default): gitleaks over the
+#      commits the stack adds since it left its root (`dev`), not the whole history.
+#      gitleaks is a pinned release, checked by its sha256; findings are redacted,
+#      so a leaked value never reaches the log. A false positive (a test's fake key)
+#      is allowed on its line with `gitleaks:allow`, or by its fingerprint in the
+#      repository's .gitleaksignore; a .gitleaks.toml at the root is the
+#      repository's own config.
 #
 # What stays in the repository is what is the repository's: when it runs, the
 # permissions it grants, the concurrency group, and the commands.
@@ -162,6 +169,15 @@ on:
         required: false
         type: boolean
         default: false
+      secret-scan:
+        description: >-
+          Scan the commits the pull request (its stack, from where it left its root)
+          adds for secrets with gitleaks, in a job of its own (bepluscloud security
+          CI-10). It reads no secret and needs no token. Turn it off only on a second
+          caller in the same repository, so one stack is scanned once.
+        required: false
+        type: boolean
+        default: true
     secrets:
       BE_NPM_TOKEN:
         description: >-
@@ -187,8 +203,10 @@ jobs:
       # The gate refused the PR (PG-D8: it pins an open effort's prerelease), or failed: `checks`
       # runs and fails, so a required check never reads "skipped" for it.
       refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
+      # The branch the stack leaves from (`secrets` scans from where it left it).
+      root: ${{ steps.gate.outputs.root }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Read the project from rush.json
         id: project
@@ -346,9 +364,9 @@ jobs:
           echo "::error title=PR gate::The PR gate refused this PR (the plan job says why: a pin of an open effort's prerelease, PG-D8)."
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -361,7 +379,7 @@ jobs:
       # branch (its key is this one).
       - name: Restore the Rush and pnpm cache
         id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             common/temp
@@ -397,7 +415,7 @@ jobs:
 
       - name: Save the Rush and pnpm cache
         if: github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             common/temp
@@ -503,3 +521,79 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           [ "$failed" -eq 0 ]
+
+  # gitleaks over what the stack adds (bepluscloud security CI-10). Gated like `checks`: in a
+  # stack only the top PR runs, and its scan starts where the stack left its root, so the PRs
+  # below it are scanned too. No token, no environment, no install.
+  secrets:
+    name: secrets
+    needs: plan
+    if: inputs.secret-scan && needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A release of gitleaks, checked by the sha256 its release publishes. To move to a newer
+      # one, set the version and both sums from its gitleaks_<version>_checksums.txt.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256_X64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          GITLEAKS_SHA256_ARM64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=x64; want="$GITLEAKS_SHA256_X64" ;;
+            aarch64 | arm64) arch=arm64; want="$GITLEAKS_SHA256_ARM64" ;;
+            *) echo "::error title=gitleaks::no pinned gitleaks for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$dir"
+          tarball="$dir/gitleaks.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${arch}.tar.gz" -o "$tarball"
+          got="$(sha256sum "$tarball" | cut -d' ' -f1)"
+          if [ "$got" != "$want" ]; then
+            echo "::error title=gitleaks::gitleaks ${GITLEAKS_VERSION} (${arch}) has sha256 ${got}, not the pinned ${want}"
+            exit 1
+          fi
+          tar -xzf "$tarball" -C "$dir" gitleaks
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Scan the new commits
+        env:
+          ROOT: ${{ needs.plan.outputs.root || github.event.pull_request.base.ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          range=""
+          if [ -n "$ROOT" ] && git fetch --quiet --no-tags origin "refs/heads/${ROOT}:refs/remotes/origin/${ROOT}" 2>/dev/null; then
+            fork="$(git merge-base "$head" "origin/$ROOT" || true)"
+            [ -n "$fork" ] && range="${fork}..${head}" && echo "Scanning what the stack adds since it left $ROOT at ${fork:0:8}."
+          fi
+          if [ -z "$range" ] && [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            range="${BEFORE}..${head}"
+            echo "Scanning the pushed commits since ${BEFORE:0:8}."
+          fi
+          if [ -z "$range" ]; then
+            range="-1 ${head}"
+            echo "No base to scan from: scanning the head commit only."
+          fi
+          status=0
+          gitleaks git --no-banner --redact --exit-code 1 --log-opts="$range" --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" . || status=$?
+          count="$(jq 'length' "$RUNNER_TEMP/gitleaks.json" 2>/dev/null || echo 0)"
+          # shellcheck disable=SC2016 # jq interpolates \(…), not the shell
+          jq -r '.[] | "::error file=\(.File),line=\(.StartLine),title=gitleaks \(.RuleID)::A secret (\(.RuleID)) in \(.Commit[0:8]). Remove it from the commit and rotate it; a false positive takes gitleaks:allow on its line or its fingerprint \(.Fingerprint) in .gitleaksignore."' "$RUNNER_TEMP/gitleaks.json" 2>/dev/null || true
+          {
+            echo "## Secret scan"
+            echo
+            if [ "$status" -eq 0 ]; then echo "gitleaks ${range}: no secrets."; else echo "gitleaks ${range}: **${count} finding(s)**, redacted in the annotations."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

@@ -131,7 +131,7 @@ jobs:
       label: ${{ steps.database.outputs.label }}
       summary: ${{ steps.database.outputs.summary }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Read the database package and the environments from the manifest
         id: database
@@ -234,14 +234,14 @@ jobs:
       BE_PGDUMP_ENGINE: docker
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22.14
 
       - name: Cache Rush and pnpm
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             common/temp

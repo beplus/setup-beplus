@@ -48,13 +48,35 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # `be` comes from one commit of beplus/be, checked by its sha256 before it is installed
+    # (bepluscloud security CI-10). It used to be beplus/be's install.sh from `main`, piped into
+    # bash, which cloned `main` again: whatever was on that branch ran in every job, with the
+    # job's secrets and its AWS role, before anything checked it. In CI that script only copied
+    # bin/be into $BE_PREFIX/bin, which is what this does. `be` then checks the CLI's tarball
+    # against the release's SHA256SUMS. To move to a newer `be`, set both values from its release
+    # commit: `git -C <beplus/be> show <commit>:bin/be | shasum -a 256`.
     - name: Install @beplus/be
       shell: bash
       env:
         BE_PREFIX: ${{ inputs.BE_PREFIX }}
+        BE_COMMIT: e834d8446096d5cc2e0ee34451b9e66f3f66b063 # be v0.12.0
+        BE_SHA256: 0cb712d2d9980ec5a585c064032de7de0ae529bec8535d7e480e37227db132eb
       run: |
         set -euo pipefail
-        curl -fsSL "https://raw.githubusercontent.com/beplus/be/main/scripts/install.sh" | bash -s -- --ci
+        BE_PREFIX="${BE_PREFIX:-$HOME/.beplus}"
+        mkdir -p "$BE_PREFIX/bin"
+        be="$(mktemp)"
+        curl -fsSL --retry 3 "https://raw.githubusercontent.com/beplus/be/${BE_COMMIT}/bin/be" -o "$be"
+        if command -v sha256sum > /dev/null; then got="$(sha256sum "$be" | cut -d' ' -f1)"; else got="$(shasum -a 256 "$be" | cut -d' ' -f1)"; fi
+        if [ "$got" != "$BE_SHA256" ]; then
+          echo "::error title=beplus/be::bin/be at ${BE_COMMIT} has sha256 ${got}, not the pinned ${BE_SHA256}; nothing was installed."
+          rm -f "$be"
+          exit 1
+        fi
+        install -m 0755 "$be" "$BE_PREFIX/bin/be"
+        rm -f "$be"
+        echo "Installed be from beplus/be@${BE_COMMIT} (sha256 ${got})."
+        echo "BE_PREFIX=$BE_PREFIX"
 
     - name: Export BE_PREFIX + PATH for GitHub Actions
       shell: bash

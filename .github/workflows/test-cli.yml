@@ -10,8 +10,8 @@
 # fixture pins 2.10.0 — not the newest release — so a run that floated on
 # `be latest` instead of honouring the pin cannot pass by accident.
 #
-# `be` itself comes from beplus/be@main, so the pinned legs go green once
-# `be auto` reads beplus.estate.json there.
+# `be` itself comes from one commit of beplus/be, checked by its sha256 (cli/action.yml,
+# bepluscloud security CI-10); the `be-pin` job holds it to that.
 #
 # BE_NPM_CHECK: with no token the auth is skipped and npm.beplus.cloud answers
 # the @beplus read with HTTP 200 and its stub body, so the check must fail the
@@ -44,6 +44,14 @@ permissions:
   contents: read
 
 jobs:
+  # `be` itself: the pinned commit of beplus/be, installed only with the pinned sha256 (CI-10).
+  be-pin:
+    name: be comes from a pinned commit, checked by its sha256
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: test/cli/be-pin.sh
+
   pin:
     name: ${{ matrix.case }}
     runs-on: ubuntu-latest
@@ -76,7 +84,7 @@ jobs:
             expect: failure
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # A package directory with no manifest of its own: `be auto` must walk up
       # to test/cli/pinned, the way it does from packages/apps/* in an estate.
@@ -155,9 +163,9 @@ jobs:
             expect: installed
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22.14
 

@@ -155,7 +155,7 @@ jobs:
     steps:
       # dev as it is now, as `release` checks it out, and only the change files.
       - name: Checkout dev
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: dev
           sparse-checkout: common/changes
@@ -215,7 +215,7 @@ jobs:
       # build on that run's version commit, and release every change merged since. Two commits deep,
       # so a re-run that finds dev on a version commit can still see what that commit changed.
       - name: Checkout monorepo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: dev
           fetch-depth: 2
@@ -227,12 +227,12 @@ jobs:
           BE_RELEASE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BE_RELEASE_GITHUB_APP_PRIVATE_KEY }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
       - name: Cache Rush and pnpm
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             common/temp
@@ -242,7 +242,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-rush-
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.ref_name }}-npm-publishing
           aws-region: us-east-1
@@ -597,7 +597,7 @@ jobs:
 
       - name: Create release notes
         if: steps.release.outputs.publish == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const fs = require('fs');
@@ -672,17 +672,17 @@ jobs:
     steps:
       # The effort branch as it is now: a run that waited behind another releases what was merged since.
       - name: Checkout the effort branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.ref_name }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
       - name: Cache Rush and pnpm
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             common/temp
@@ -693,7 +693,7 @@ jobs:
             ${{ runner.os }}-rush-
 
       # dev's role: an effort's prereleases go to dev's CodeArtifact.
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-dev-npm-publishing
           aws-region: us-east-1
@@ -841,12 +841,12 @@ jobs:
     steps:
       # The whole history: a docs version is promoted once this branch holds the commit it was built from.
       - name: Checkout monorepo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -973,7 +973,7 @@ jobs:
             echo "Nothing to promote: no library (libraries: false), and no docs version this branch holds."
           fi
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.ref_name }}-npm-publishing
           aws-region: us-east-1

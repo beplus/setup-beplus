@@ -107,7 +107,7 @@ jobs:
       marker: ${{ steps.estate.outputs.marker }}
       run: ${{ steps.gate.outputs.run || 'true' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # `beplus infra` reads beplus.estate.json and nothing
       # else — no AWS, no network. The install is the price of the five .mjs
       # programs this plan job used to carry a copy of; see cli_v2
@@ -189,7 +189,7 @@ jobs:
       # and the runner could not find its action.yml without a checkout. The
       # shared composite checks the repository out itself; this one stays so
       # the steps are exactly the ones the copies ran.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: beplus/setup-beplus/cdk-package@v2
         with:
           cli-version: ${{ vars.BE_CLI_VERSION }}
@@ -210,15 +210,15 @@ jobs:
     if: always() && github.event_name == 'pull_request' && needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: diffs
           pattern: cdk-diff-*
           merge-multiple: false
 
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           PACKAGES: ${{ needs.plan.outputs.packages }}
           DIFF_JOB_RESULT: ${{ needs.diff.result }}
