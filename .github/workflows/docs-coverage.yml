@@ -1,0 +1,170 @@
+# The docs gate (One CMS P7b, PD-D11): how much of what a reader relies on the docs describe, said on
+# every pull request — and, once a repository's docs cover all of it, held.
+# -------------------------------------------------------------------------------------------------
+# A repository's docs config lists its surface — exports, Smithy operations, CLI commands, settings —
+# with `surface` extractors, and each page says what it covers (`covers:`). `beplus-docs coverage`
+# (beplus/docs, @beplus/docs-build ≥ 1.0.0-next.23) counts it; `docs-coverage.json`, committed beside
+# the config, is its ratchet. This workflow runs it against the pull request's base and keeps one
+# comment on the pull request, updated on each push: the coverage, its change, per package, and the
+# items the change touched with no docs.
+#
+#   jobs:
+#     docs-coverage:
+#       uses: beplus/setup-beplus/.github/workflows/docs-coverage.yml@v2
+#       permissions:
+#         contents: read
+#         pull-requests: write
+#       secrets: inherit
+#       with:
+#         working-directory: packages/sites/portal
+#
+# What fails the pull request — nothing else ever does:
+#
+#   - no `docs-coverage.json` yet: nothing. The comment says what `--update` would record.
+#   - coverage below the base's `docs-coverage.json`: it may only go up, as i18n's ratchet.
+#   - once the base's file says `locked: true` (the update that reaches 100% sets it): an item whose
+#     signature or description changed while no page covering it did (a generated page follows its
+#     code by itself), or an item no page covers. `beplus-docs ack <id> --reason "…"` is the visible
+#     way to say a change needs no docs.
+#
+# The base decides, not the head: recording a new fingerprint in the pull request's own file does not
+# pass the gate.
+#
+# The registry: the docs config imports `@beplus/docs-site` (or `-build`), installed from
+# npm.beplus.cloud, so the job authenticates as every shared workflow here does — the `cli` action's
+# `beplus npm auth`, from `BE_NPM_TARGET` and `BE_NPM_TOKEN` (`secrets: inherit`).
+
+name: Docs coverage
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "The package holding docs.config.ts, relative to the repository root."
+        required: true
+        type: string
+      install:
+        description: "How the repository installs, from its root."
+        required: false
+        type: string
+        default: "node common/scripts/install-run-rush.js install"
+      prebuild:
+        description: "A command run from the repository root after install: building what a surface extractor reads (a Smithy model, a command catalog)."
+        required: false
+        type: string
+        default: ""
+      environment:
+        description: "The environment the job runs in, when BE_NPM_TOKEN is an environment secret."
+        required: false
+        type: string
+        default: ""
+      node-version:
+        description: "Node.js version."
+        required: false
+        type: string
+        default: "22.14"
+      pr-gate:
+        description: "The PR gate (pr-gate/, PR-GATE.md): a draft runs nothing, and in a stack only the top PR runs. Turn it on with the caller's `ready_for_review` trigger and `pull-requests: read`."
+        required: false
+        type: boolean
+        default: false
+      gate-paths:
+        description: "With `pr-gate`: globs, one per line, a stack must change for this to run. Empty: every ready top PR."
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  gate:
+    name: PR gate
+    if: inputs.pr-gate && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - id: gate
+        uses: beplus/setup-beplus/pr-gate@v2
+        with:
+          stack: top-only
+          paths: ${{ inputs.gate-paths }}
+
+  coverage:
+    name: Docs coverage
+    needs: gate
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The whole history: the gate reads the base's docs-coverage.json and diffs the change against it.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - uses: beplus/setup-beplus/cli@v2
+        env:
+          BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
+          BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}
+        with:
+          BE_CLI_VERSION: ${{ vars.BE_CLI_VERSION || 'latest' }}
+          BE_NPM_AUTH: true
+
+      - name: Install
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: eval "$INSTALL"
+
+      - name: Prebuild
+        if: inputs.prebuild != ''
+        env:
+          PREBUILD: ${{ inputs.prebuild }}
+        run: eval "$PREBUILD"
+
+      # Its exit code is the verdict; the comment is written either way.
+      - name: Count, and judge the change against its base
+        id: coverage
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set +e
+          npx --no-install beplus-docs coverage --base "origin/${BASE}" --comment "${RUNNER_TEMP}/docs-coverage.md" 2>&1 | tee "${RUNNER_TEMP}/docs-coverage.log"
+          code=${PIPESTATUS[0]}
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+          if [ ! -s "${RUNNER_TEMP}/docs-coverage.md" ]; then
+            { echo "### Docs coverage"; echo; echo "The count did not finish:"; echo; echo '```'; tail -n 30 "${RUNNER_TEMP}/docs-coverage.log"; echo '```'; } > "${RUNNER_TEMP}/docs-coverage.md"
+          fi
+          cat "${RUNNER_TEMP}/docs-coverage.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # One comment per docs config, edited on every push: sticky by a marker that names it.
+      - name: Say it on the pull request
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/github-script@v7
+        env:
+          DIR: ${{ inputs.working-directory }}
+        with:
+          script: |
+            const { readFileSync } = require("node:fs");
+            const marker = `<!-- beplus-docs-coverage:${process.env.DIR} -->`;
+            const MAX = 60000;
+            let body = readFileSync(`${process.env.RUNNER_TEMP}/docs-coverage.md`, "utf8").replace("<!-- beplus-docs-coverage -->", "");
+            body = `${marker}\n${body}`;
+            if (body.length > MAX) body = `${body.slice(0, MAX)}\n\n<sub>Truncated. The whole report is in the run's summary.</sub>`;
+            const existing = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo, issue_number: context.issue.number, per_page: 100,
+            });
+            const previous = existing.find((comment) => comment.body?.includes(marker));
+            if (previous) await github.rest.issues.updateComment({ ...context.repo, comment_id: previous.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+      - name: The verdict
+        if: steps.coverage.outputs.code != '0'
+        run: |
+          echo "::error::Docs coverage: the change fails the gate — the pull request's comment says what (a drop below the ratchet, or, once locked, a change with no docs)."
+          exit 1
