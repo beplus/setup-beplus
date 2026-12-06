@@ -1,16 +1,15 @@
-# A beplus docs site, built and published to GitHub Pages, once.
-# ---------------------------------------------------------------
-# beplus/uix (`portal.yml`) and beplus/cli_v2 (`docs.yml`) each carried the same pipeline for
-# their RR7 docs portals: ask Pages where the site lives, install, build, upload, deploy — and on a
-# pull request, build and stop. Both portals are now `@beplus/docs-site` (beplus/docs), so the
-# pipeline lives here, and a repository's docs workflow is a caller:
+# A beplus docs site, built and published to the docs bucket, once.
+# -----------------------------------------------------------------
+# Every beplus repository's docs portal is `@beplus/docs-site` (beplus/docs), built the same way:
+# install, build, check, pack, publish — and on a pull request, build and stop. The pipeline lives
+# here, and a repository's docs workflow is a caller:
 #
 #   jobs:
 #     docs:
 #       uses: beplus/setup-beplus/.github/workflows/docs-pages.yml@v2
 #       permissions:
 #         contents: read
-#         pages: write
+#         packages: write
 #         id-token: write
 #       secrets: inherit
 #       with:
@@ -21,14 +20,6 @@
 # The site is built by the package's own `build` script (`beplus-docs build`), which checks the
 # bundle and fails on an unreachable page or a broken link before anything is published.
 #
-# The project switcher: the brand bar of every beplus docs site switches between all of them, and
-# GitHub keeps that list — every repository in the organisation whose `beplus-docs-project` custom
-# property is set (the name the switcher shows), at the address its Pages site is served from. The
-# job asks for it with the organisation's `beplus` GitHub App (`BE_GITHUB_APP_ID`, a variable, and
-# `BE_GITHUB_APP_PRIVATE_KEY`, a secret; Metadata, Pages and custom properties read) and hands it to
-# the build as `DOCS_PROJECTS`. Without the App — a fork's pull request — the site shows the engine's
-# own list; a run whose own repository is not in GitHub's says so in its summary.
-#
 # The docs package: after a publish, the `package` job packs the site it just built into a docs
 # package (`beplus-docs package`, beplus/docs) — every page, the search index, the files the pages
 # point at, the release bundle's Markdown — as `@beplus/<site id>-docs`, version
@@ -38,26 +29,27 @@
 # stage's and prod's CodeArtifact on the same fast-forward as the repository's libraries.
 # bepluscloud's console pins those packages for its Products (`app.beplus.cloud/products`), and the
 # desktop's Library reads them. It assumes the repository's npm-publishing role, the one its library
-# releases use; a repository without one still deploys its site, and the summary says the package
-# was not published. `package: false` turns it off.
+# releases use; a repository without one still publishes its site to the bucket, and the summary
+# says the package was not published. `package: false` turns it off.
 #
 # ⚠️ The caller grants `packages: write` (as its publish workflow does), for GitHub Packages. A
-# caller that does not cannot start this workflow at all, its Pages deploy included.
+# caller that does not cannot start this workflow at all.
 #
-# The docs bucket (One CMS P7b, PD-D5): every publishing run also puts the site into prod's docs
-# bucket, where the console serves it — the public pages at https://docs.beplus.io/<site id>/, every
-# page, signed in, at https://app.beplus.cloud/products/<site id>/. The build job packs it, once per
+# The docs bucket (One CMS P7b, PD-D5): every publishing run puts the site into prod's docs bucket,
+# where the console serves it — the public pages at https://docs.beplus.io/<site id>/, every page,
+# signed in, at https://app.beplus.cloud/products/<site id>/. The build job packs it, once per
 # audience, at the product's version (it reads the config and the tags, which only the checkout
 # has); the `bucket` job uploads the packs as the GitHub environment `docs-bucket-environment`
 # (`prod`). It is independent of the docs package above: either can fail without the other.
 #
-# Retiring the Pages site (One CMS P7b-6): once the product's release is in the bucket — this run
-# uploaded it, or it was already there — the Pages deploy publishes redirects to
-# https://docs.beplus.io/<site id>/ instead of the site (`retire`, on by default). A run whose release
-# is not in the bucket deploys the real site, as before. The order is build → bucket → Pages.
+# No GitHub Pages (One CMS P7b-6): the bucket is where a site is published. The Pages deploy, and
+# the project switcher that listed the Pages sites, went with v2.27.0; a repository's Pages site
+# keeps whatever its last deploy left there (the redirects to docs.beplus.io v2.26.0 published),
+# until somebody turns Pages off in its settings. The site is built at the root, as the bucket's
+# packages expect.
 #
-#   gate ─▶ build ─┬─▶ bucket ─▶ deploy   (Pages: the site, or redirects once the release is in the bucket)
-#                  └─▶ package            (the docs package, to GitHub Packages and CodeArtifact)
+#   gate ─▶ build ─┬─▶ bucket    (the site's packages, to prod's docs bucket)
+#                  └─▶ package   (the docs package, to GitHub Packages and CodeArtifact)
 #
 # The registry: `@beplus/docs-site` draws with @beplus/uix and FontAwesome Pro, installed from
 # npm.beplus.cloud. The job authenticates it as every other shared workflow here does — the
@@ -66,7 +58,7 @@
 # caller's secrets (`secrets: inherit`), which reach this job only if it is a repository or
 # organisation secret — or an environment secret of the environment named in `environment`.
 
-name: Docs to GitHub Pages
+name: Docs to the docs bucket
 
 on:
   workflow_call:
@@ -91,7 +83,7 @@ on:
         type: string
         default: "npm run build"
       output:
-        description: "What the build writes for Pages to serve, relative to the working directory."
+        description: "What the build writes, relative to the working directory: the bucket's packages and the docs package are cut from it."
         required: false
         type: string
         default: "build/client"
@@ -143,31 +135,15 @@ on:
           The GitHub environment the `bucket` job runs in: its BE_ENVIRONMENT and BE_AWS_ACCOUNT_ID
           name the bucket's account, and the upload role trusts this job only in that environment.
           Only prod has a docs bucket. A caller whose environment refuses the branch this run is on
-          (one limited to `prod`) uploads nothing, and keeps its Pages site.
+          (one limited to `prod`) uploads nothing.
         required: false
         type: string
         default: "prod"
-      retire:
-        description: >-
-          Retire the Pages site once the product's release is in the docs bucket (this run uploaded
-          it, or that version was already there): Pages then serves, instead of the site, a page per
-          route that sends the reader to the same route at https://docs.beplus.io/<site id>/, and a
-          404 that sends any other path there (as `redirect-to` does). When the release is not in the
-          bucket — the upload failed, was refused, or did not run — the site is deployed as before.
-          `redirect-to` wins over it. Off: the site is always deployed.
-        required: false
-        type: boolean
-        default: true
       docs-build-version:
         description: "The @beplus/docs-build that packs the site (any version packs a build from an older engine)."
         required: false
         type: string
         default: "latest"
-      redirect-to:
-        description: "Retire the site to this address, whatever the docs bucket holds: publish, instead of it, a page per route that sends the reader to the same route under this address (e.g. https://docs.beplus.io/auth/), and a 404 that sends any other path there. Empty: `retire` decides."
-        required: false
-        type: string
-        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md) for a pull request's build: a draft builds
@@ -218,14 +194,10 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
-    # `pages: read` is for asking Pages where the site will be served, below.
     permissions:
       contents: read
-      pages: read
     outputs:
       publish: ${{ steps.publish.outputs.publish }}
-      # Where Pages serves the site: the redirects' 404 strips it from the path it was asked for.
-      base-path: ${{ steps.pages.outputs.base_path }}
       # Whether the docs bucket's packages were packed, for the `bucket` job.
       packed: ${{ steps.bucket-pack.outputs.packed }}
 
@@ -244,86 +216,6 @@ jobs:
           else
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
-
-      # Where the site will be served, asked of Pages rather than guessed. A private site is served
-      # from a unique subdomain of its own, at the root; a public project site from /<repository>/; a
-      # custom domain at the root. Every link and every asset the build writes starts with this path,
-      # so guessing wrong serves a page whose stylesheet, scripts and links all 404. A run that does
-      # not publish cannot ask, and builds at the root.
-      - name: Ask Pages where the site lives
-        id: pages
-        if: steps.publish.outputs.publish == 'true'
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
-
-      # The projects the brand bar switches between, asked of GitHub rather than kept in the engine:
-      # a new portal is then in this site's switcher the next time this site is built, and one that
-      # moves to its own domain moves here with it. This run's own token reads only this repository,
-      # so the organisation's App reads the others; a run without it keeps the engine's own list.
-      - name: Check for the App that reads the organisation
-        id: app
-        env:
-          APP_ID: ${{ vars.BE_GITHUB_APP_ID }}
-          APP_KEY: ${{ secrets.BE_GITHUB_APP_PRIVATE_KEY }}
-        run: |
-          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice title=Project switcher::BE_GITHUB_APP_ID or BE_GITHUB_APP_PRIVATE_KEY is not set here, so the switcher lists the engine's own projects."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Get a token that reads the organisation
-        id: app-token
-        if: steps.app.outputs.ready == 'true'
-        # A token the App cannot have is a switcher out of date, not a site that cannot be published.
-        continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ vars.BE_GITHUB_APP_ID }}
-          private-key: ${{ secrets.BE_GITHUB_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          permission-metadata: read
-          permission-pages: read
-          permission-organization-custom-properties: read
-
-      - name: Ask GitHub which projects publish a portal
-        id: projects
-        if: steps.app-token.outputs.token != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORG: ${{ github.repository_owner }}
-          HERE: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          portals="$RUNNER_TEMP/docs-projects.tsv"
-          # Every repository with the property and a Pages site: owner/name, and the name to show.
-          gh api --paginate "orgs/$ORG/repos?per_page=100" \
-            --jq '.[] | select(.has_pages and (.archived | not) and ((.custom_properties["beplus-docs-project"] // "") != ""))
-                  | [.full_name, .custom_properties["beplus-docs-project"]] | @tsv' > "$portals"
-
-          list='[]'
-          while IFS=$'\t' read -r repo name; do
-            if href=$(gh api "repos/$repo/pages" --jq '.html_url' 2>/dev/null) && [ -n "$href" ]; then
-              list=$(jq -c --arg repo "$repo" --arg name "$name" --arg href "${href%/}" \
-                '. + [{ repo: $repo, name: $name, href: $href }]' <<< "$list")
-            else
-              echo "::warning title=Project switcher::$repo has beplus-docs-project set, but Pages does not say where its site is served, so the switcher leaves it out."
-            fi
-          done < "$portals"
-
-          count=$(jq 'length' <<< "$list")
-          if [ "$count" -eq 0 ]; then
-            echo "::warning title=Project switcher::No repository in $ORG has beplus-docs-project set, so the switcher lists the engine's own projects."
-            exit 0
-          fi
-          echo "DOCS_PROJECTS=$list" >> "$GITHUB_ENV"
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-          if ! jq -e --arg here "$HERE" 'any(.[]; (.repo | ascii_downcase) == ($here | ascii_downcase))' <<< "$list" > /dev/null; then
-            echo "::warning title=Project switcher::$HERE is not in the switcher: set its beplus-docs-project property to the name to show, e.g. @beplus/<project>."
-            echo "missing=true" >> "$GITHUB_OUTPUT"
-          fi
-          jq -r '.[] | "\(.name)\t\(.href)"' <<< "$list"
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -349,36 +241,22 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         run: ${{ inputs.test }}
 
+      # At the root: the bucket's packages are cut from the pages' routes, and the console serves
+      # them under the product's own path.
       - name: Build the site
         working-directory: ${{ inputs.working-directory }}
-        env:
-          DOCS_BASE: ${{ steps.pages.outputs.base_path }}
-          DOCS_SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: ${{ inputs.build }}
 
       - name: Summarise what was built
         env:
           OUT: ${{ inputs.working-directory }}/${{ inputs.output }}
-          SITE_URL: ${{ steps.pages.outputs.base_url }}
           TITLE: ${{ inputs.title }}
-          PROJECTS: ${{ steps.projects.outputs.count }}
-          MISSING: ${{ steps.projects.outputs.missing }}
-          HERE: ${{ github.repository }}
         run: |
           {
             echo "### $TITLE"
             echo
             echo "- **Pages**: $(find "$OUT" -name index.html | wc -l)"
             echo "- **Size**: $(du -sh "$OUT" | cut -f1)"
-            echo "- **Served at**: ${SITE_URL:-not published — this run builds at the root}"
-            if [ -n "$PROJECTS" ]; then
-              echo "- **Project switcher**: $PROJECTS projects, from GitHub"
-            else
-              echo "- **Project switcher**: the engine's own list — GitHub was not asked, or did not answer"
-            fi
-            if [ "$MISSING" = "true" ]; then
-              echo "- **Not in the switcher**: $HERE has no \`beplus-docs-project\` property"
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The docs bucket (PD-D5): the same built site, cut once per audience — public, customers,
@@ -387,7 +265,8 @@ jobs:
       # rules (`site.versionFrom`, the latest tag, `site.versionTag`'s), and only this job has the
       # config, what it imports and the repository. The engine is `docs-build-version`'s, run from
       # outside the project so it is never the project's own older one. A site that cannot be packed
-      # is reported, never a failed run: the Pages site deploys as before.
+      # (one with no version to publish under yet) is reported, never a failed run: nothing of it
+      # reaches the bucket, and the docs package is still published.
       - name: Pack the site for the docs bucket
         id: bucket-pack
         if: steps.publish.outputs.publish == 'true' && inputs.docs-bucket
@@ -401,7 +280,7 @@ jobs:
           packs="$RUNNER_TEMP/docs-packages"
           not_packed() {
             echo "::warning title=Docs bucket::Not packed: $1"
-            echo "- **Docs bucket**: not packed — $1 The Pages site is deployed as before." >> "$GITHUB_STEP_SUMMARY"
+            echo "- **Docs bucket**: not packed — $1 Nothing of this site reaches the bucket." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
           [ -f "$site/manifest.json" ] || not_packed "the site has no manifest.json."
@@ -433,8 +312,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # The real build, for the three jobs after this one: Pages deploys it (or redirects made from its
-      # routes), and the docs package is packed from it. Its dotfiles too (`.nojekyll`): Pages serves them.
+      # The real build, for the docs package, which is packed from it. Its dotfiles too.
       - name: Keep the built site
         if: steps.publish.outputs.publish == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -448,19 +326,17 @@ jobs:
   bucket:
     name: Publish to the docs bucket
     needs: build
-    # Status spelled out, as for `deploy`.
+    # ⚠️ Status spelled out: `gate`, above `build`, is skipped on every push, and an implicit
+    # success() counts a skipped job anywhere up the chain as not succeeded — so without
+    # `!cancelled()` here nothing would ever publish.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true' && needs.build.outputs.packed == 'true' }}
     runs-on: ubuntu-latest
     # The upload role trusts this job only in the environment named for the bucket's account.
     environment: ${{ inputs.docs-bucket-environment }}
-    # A release that cannot be uploaded is reported, never a failed run: Pages then deploys the site.
-    continue-on-error: true
+    # The bucket is where the site is published, so an upload that fails fails the run. One refused
+    # because that version is already there, with other bytes, does not (`result=refused`).
     permissions:
       id-token: write
-    outputs:
-      # `true` when the product's release is in the bucket: uploaded now, or already there.
-      in-bucket: ${{ steps.check.outputs.in-bucket }}
-      product: ${{ steps.release.outputs.product }}
     env:
       BE_ENVIRONMENT: ${{ vars.BE_ENVIRONMENT }}
     steps:
@@ -542,8 +418,8 @@ jobs:
             exit 1
           fi
 
-      # In the bucket is what retires the Pages site, whatever this run's upload did: a refused upload
-      # of a version already published leaves that release there.
+      # Whether the release is in the bucket, whatever this run's upload did: a refused upload of a
+      # version already published leaves that release there.
       - name: Check the release is in the bucket
         id: check
         if: ${{ !cancelled() && steps.account.outputs.has == 'true' && steps.release.outputs.version != '' }}
@@ -590,7 +466,7 @@ jobs:
                 echo "- **This run's docs**: not uploaded — the bucket keeps ${PRODUCT}@${VERSION} as it was first published"
               fi
             else
-              echo "- **In the bucket**: no — GitHub Pages deploys the site as before"
+              echo "- ⚠️ **In the bucket**: no — docs.beplus.io does not have this release"
             fi
             if [ -f docs-publish.log ]; then
               echo
@@ -600,113 +476,14 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  deploy:
-    name: Publish to GitHub Pages
-    needs: [build, bucket]
-    # ⚠️ Status spelled out: `gate`, above `build`, is skipped on every push, and an implicit
-    # success() counts a skipped job anywhere up the chain as not succeeded — so without
-    # `!cancelled()` here nothing would ever publish. `bucket` may be skipped or failed: either
-    # way the site deploys, as itself.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true' }}
-    runs-on: ubuntu-latest
-    # Pages needs to write the deployment and to mint the token that proves it came from this run.
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Fetch the built site
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: docs-site-built
-          path: site
-
-      # The site, or redirects: `redirect-to` when it is set; else, with `retire`, the docs host once
-      # the product's release is in the bucket; else the site.
-      - name: Decide what Pages serves
-        id: serve
-        env:
-          REDIRECT_TO: ${{ inputs.redirect-to }}
-          RETIRE: ${{ inputs.retire }}
-          IN_BUCKET: ${{ needs.bucket.outputs.in-bucket }}
-          PRODUCT: ${{ needs.bucket.outputs.product }}
-        run: |
-          target=""
-          if [ -n "$REDIRECT_TO" ]; then
-            target="$REDIRECT_TO"
-            echo "Redirects to $target (redirect-to)."
-          elif [ "$RETIRE" = "true" ] && [ "$IN_BUCKET" = "true" ] && [[ "$PRODUCT" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
-            target="https://docs.beplus.io/${PRODUCT}/"
-            echo "The release is in the docs bucket: redirects to $target (retire)."
-          else
-            echo "Deploys the site."
-          fi
-          echo "target=$target" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: steps.serve.outputs.target != ''
-        with:
-          node-version: ${{ inputs.node-version }}
-
-      # Retiring a site (the console serves it from the docs bucket now): Pages serves static files
-      # only, so each route becomes a page that sends the reader on — a refresh for a page without
-      # script, a replace that keeps the anchor for one with it, a canonical link for whoever indexes
-      # it — and the 404 sends any other path the same way. The docs package and the bucket's packages
-      # still come from the real build.
-      - name: Turn the site into redirects
-        if: steps.serve.outputs.target != ''
-        env:
-          TARGET: ${{ steps.serve.outputs.target }}
-          DOCS_BASE: ${{ needs.build.outputs.base-path }}
-        run: |
-          test -f site/manifest.json || { echo "::error::The site has no manifest.json — is it a beplus docs site?"; exit 1; }
-          # The script is JavaScript, in single quotes on purpose: the shell expands nothing in it.
-          # shellcheck disable=SC2016
-          node --input-type=module -e '
-            import * as fs from "node:fs";
-            import * as path from "node:path";
-            const out = "pages";
-            const target = process.env.TARGET.replace(/\/?$/, "/");
-            const base = (process.env.DOCS_BASE || "/").replace(/\/?$/, "/");
-            const manifest = JSON.parse(fs.readFileSync("site/manifest.json", "utf8"));
-            const esc = (value) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-            const page = (to) => `<!doctype html><html><head><meta charset="utf-8"><title>Moved</title><link rel="canonical" href="${esc(to)}"><meta http-equiv="refresh" content="0; url=${esc(to)}"><meta name="robots" content="noindex"><script>location.replace(${JSON.stringify(to)} + location.hash)</script></head><body><p>This page moved to <a href="${esc(to)}">${esc(to)}</a>.</p></body></html>\n`;
-            fs.rmSync(out, { recursive: true, force: true });
-            for (const { route } of manifest.routes) {
-              const file = path.join(out, route, "index.html");
-              fs.mkdirSync(path.dirname(file), { recursive: true });
-              fs.writeFileSync(file, page(target + route.replace(/^\//, "")));
-            }
-            const notFound = `<!doctype html><html><head><meta charset="utf-8"><title>Moved</title><meta name="robots" content="noindex"><script>var p = location.pathname; var b = ${JSON.stringify(base)}; if (p.indexOf(b) === 0) p = p.slice(b.length); location.replace(${JSON.stringify(target)} + p.replace(/\\.md$/, "/").replace(/^\\x2F/, "") + location.hash)</script></head><body><p>These docs moved to <a href="${esc(target)}">${esc(target)}</a>.</p></body></html>\n`;
-            fs.writeFileSync(path.join(out, "404.html"), notFound);
-            fs.writeFileSync(path.join(out, ".nojekyll"), "");
-            console.log(`Redirects: ${manifest.routes.length} routes → ${target}`);
-          '
-          {
-            echo "### GitHub Pages"
-            echo
-            echo "- **Retired**: every route now sends the reader to ${TARGET}"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload what Pages serves
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
-        with:
-          path: ${{ steps.serve.outputs.target != '' && 'pages' || 'site' }}
-
-      - name: Deploy
-        id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
-
   package:
     name: Publish the docs package
     needs: build
-    # Status spelled out, as for `deploy`.
+    # Status spelled out, as for `bucket`.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true' && inputs.package }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.package-environment }}
-    # The site is already up: a package that cannot be published fails here, never the deploy.
+    # A package that cannot be published is reported here, never a failed run: the bucket is the site.
     continue-on-error: true
     permissions:
       contents: read
@@ -716,7 +493,7 @@ jobs:
     env:
       BE_ENVIRONMENT: ${{ vars.BE_ENVIRONMENT }}
     steps:
-      # The real build, whatever Pages serves: the site, or redirects in its place.
+      # The real build.
       - name: Fetch the built site
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
