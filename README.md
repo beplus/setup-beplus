@@ -480,18 +480,48 @@ for GitHub Packages, as its publish workflow does. A caller that does not cannot
 start the workflow at all, its Pages deploy included: grant it before moving `v2`
 past a docs-pages.yml that asks for it.
 
-`docs-bucket: true` also publishes the site to the environment's **docs bucket**
-(One CMS P7b, PD-D5), where the console and docs.beplus.io read product docs
-from: the same build, cut once per audience (`public`, `customers`, `internal`,
-by each page's `visibility`) at the product's version (`site.version`,
-`site.versionFrom`, else the latest tag), and uploaded by `beplus docs publish`
-(CLI ≥ 2.44.0) as `<product>/<version>/<audience>.tgz`, then `release.json`,
-which docs-server registers. A version already there with the same bytes is
-skipped; other bytes are refused — a version's docs do not change. The bucket
-steps take their own role, `github-actions-<owner>-docs-publish`, which the
-environment's account trusts for this job only (bepluscloud/ai's
-`packages/aws/base`, BEDocsStack), never the npm plane's. It is off until the
-account has the bucket (`/be/<env>/docs/bucket/name`) and that role.
+Every publishing run also puts the site into the **docs bucket** (One CMS P7b,
+PD-D5), from which the console serves product docs: the public pages at
+`https://docs.beplus.io/<site id>/<route>`, every page, signed in, at
+`https://app.beplus.cloud/products/<site id>/<route>`. The build job cuts the
+same build once per audience (`public`, `customers`, `internal`, by each page's
+`visibility`) at the product's version (`site.version`, `site.versionFrom`, else
+the latest tag — `site.versionTag`'s, if the config names the product's own
+tags), and the `bucket` job uploads it with `beplus docs publish` (CLI ≥ 2.44.0)
+as `<product>/<version>/<audience>.tgz`, then `release.json`, which docs-server
+registers. A version already there with the same bytes is skipped; other bytes
+are refused — a version's docs do not change, and a docs change rides the
+product's next release.
+
+- **Prod's bucket.** The `bucket` job runs in the GitHub environment
+  `docs-bucket-environment` (`prod`): its `BE_ENVIRONMENT` and
+  `BE_AWS_ACCOUNT_ID` name the account, whose bucket is
+  `/be/<env>/docs/bucket/name`. It takes its own role,
+  `github-actions-<owner>-docs-publish`, which that account trusts for this
+  workflow only, in that environment (bepluscloud/ai's `packages/aws/base`,
+  BEDocsStack) — never the npm plane's. Only prod has a bucket.
+- **Independent of the docs package.** The `package` job and the `bucket` job
+  each start from the real build; either can fail without the other.
+- **Never a failed run.** A site that cannot be packed (no version), an upload
+  that fails or is refused, or an environment that refuses the branch (one
+  limited to `prod`) is reported in the run's summary; the run stays green, and
+  Pages deploys the site as before. `docs-bucket: false` turns it off.
+
+**The Pages site retires itself** once its release is in the bucket (One CMS
+P7b-6): when this run uploaded it, or that version was already there, Pages
+serves, instead of the site, a page per route that sends the reader to the same
+route at `https://docs.beplus.io/<site id>/`, and a 404 that sends any other path
+there. The docs host answers a route it has no public page for with a 404 that
+links the signed-in address. While the release is not in the bucket, the real
+site deploys. The order is build → bucket → Pages:
+
+```
+gate ─▶ build ─┬─▶ bucket ─▶ deploy   (Pages: the site, or redirects once the release is in the bucket)
+               └─▶ package            (the docs package, to GitHub Packages and CodeArtifact)
+```
+
+A caller changes nothing: `docs-bucket` and `retire` are on by default.
+`retire: false` keeps the site.
 
 The **docs gate** is `docs-coverage.yml`: on every pull request it counts how
 much of the repository's surface — the exports, operations, commands and
@@ -518,11 +548,10 @@ that reaches 100% sets — when an item changed and no page covering it did (or
 `beplus-docs ack <id> --reason "…"` says why none needs to), or an item is not
 covered. The base's file decides, never the head's.
 
-To retire a site, set `redirect-to` to where its pages now live
-(`https://app.beplus.cloud/products/beplus/<id>/docs/`). The build runs as
-before and still publishes the docs package, but Pages then serves a page per
-route that sends the reader to the same route there, and a 404 that sends any
-other path the same way.
+To send a site somewhere else, whatever the bucket holds, set `redirect-to` to
+where its pages now live (e.g. `https://docs.beplus.io/<id>/`): it wins over
+`retire`. The build runs as before and still publishes the docs package and the
+bucket's packages, from the real build.
 
 What an agent reads of that site goes onto the package's GitHub release too:
 `docs-bundle.yml` packs the build into `docs-bundle.tgz` (`beplus-docs pack`,
