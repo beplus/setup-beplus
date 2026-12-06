@@ -433,7 +433,7 @@ database but its own service, reads no connection secret and assumes no AWS
 role. A caller without a `paths` filter can make it a required status check.
 
 A repository's docs site — `@beplus/docs-site` from beplus/docs — is built and
-published to GitHub Pages by one more:
+published to the docs bucket by one more:
 
 ```yaml
 # .github/workflows/docs.yml — keep your own triggers
@@ -442,7 +442,7 @@ jobs:
     uses: beplus/setup-beplus/.github/workflows/docs-pages.yml@v2
     permissions:
       contents: read
-      pages: write
+      packages: write
       id-token: write
     secrets: inherit
     with:
@@ -451,15 +451,9 @@ jobs:
       publish-branch: prod
 ```
 
-It asks Pages where the site lives (`DOCS_BASE`, `DOCS_SITE_URL`), builds, and
-publishes on a push to `publish-branch`; a pull request builds and stops.
-
-It also asks GitHub which beplus projects publish a portal, for the site's
-project switcher (`DOCS_PROJECTS`): every repository with the org's
-`beplus-docs-project` custom property set, at its Pages address. That reads the
-other repositories with the org's `beplus` App — `BE_GITHUB_APP_ID` (variable)
-and `BE_GITHUB_APP_PRIVATE_KEY` (secret), with Metadata, Pages and custom
-properties read. Without them the site shows the engine's own list.
+It builds the site at the root and publishes it on a push to `publish-branch`; a
+pull request builds and stops. A caller that still grants `pages: write` needs no
+change: the workflow asks for nothing of Pages any more.
 
 After a publish, the `package` job also publishes the site as a **docs package**
 (`beplus-docs package`, `beplus-docs/package@1`): every rendered page, the
@@ -472,15 +466,15 @@ from as its `gitHead`. stage and prod get it from the repository's promotion
 pins these packages for its Products, and the desktop's Library reads them. The
 job runs in that GitHub environment and assumes the repository's npm-publishing
 role, the one its library releases use. Without a role it says so in the
-summary, and the site deploys all the same. `package: false` turns it off;
+summary, and the site reaches the bucket all the same. `package: false` turns it off;
 `docs-build-version` picks the `@beplus/docs-build` that packs (`latest`).
 
 ⚠️ **The caller grants `packages: write`** to the job that calls docs-pages.yml,
 for GitHub Packages, as its publish workflow does. A caller that does not cannot
-start the workflow at all, its Pages deploy included: grant it before moving `v2`
-past a docs-pages.yml that asks for it.
+start the workflow at all: grant it before moving `v2` past a docs-pages.yml that
+asks for it.
 
-Every publishing run also puts the site into the **docs bucket** (One CMS P7b,
+Every publishing run puts the site into the **docs bucket** (One CMS P7b,
 PD-D5), from which the console serves product docs: the public pages at
 `https://docs.beplus.io/<site id>/<route>`, every page, signed in, at
 `https://app.beplus.cloud/products/<site id>/<route>`. The build job cuts the
@@ -502,26 +496,23 @@ product's next release.
   BEDocsStack) — never the npm plane's. Only prod has a bucket.
 - **Independent of the docs package.** The `package` job and the `bucket` job
   each start from the real build; either can fail without the other.
-- **Never a failed run.** A site that cannot be packed (no version), an upload
-  that fails or is refused, or an environment that refuses the branch (one
-  limited to `prod`) is reported in the run's summary; the run stays green, and
-  Pages deploys the site as before. `docs-bucket: false` turns it off.
+- **A failed upload fails the run.** The bucket is where the site is
+  published. A refused upload (the version is already there) does not, nor does
+  a site that cannot be packed (no version yet) or an environment that refuses
+  the branch (one limited to `prod`): those are reported in the run's summary.
+  `docs-bucket: false` turns it off.
 
-**The Pages site retires itself** once its release is in the bucket (One CMS
-P7b-6): when this run uploaded it, or that version was already there, Pages
-serves, instead of the site, a page per route that sends the reader to the same
-route at `https://docs.beplus.io/<site id>/`, and a 404 that sends any other path
-there. The docs host answers a route it has no public page for with a 404 that
-links the signed-in address. While the release is not in the bucket, the real
-site deploys. The order is build → bucket → Pages:
+**No GitHub Pages** (One CMS P7b-6, v2.27.0): the Pages deploy and the project
+switcher went, since the bucket is where a site lives. A repository's Pages site
+keeps what its last deploy left there — the redirects to
+`https://docs.beplus.io/<site id>/` v2.26.0 published — until somebody turns
+Pages off in the repository's settings. The `retire` and `redirect-to` inputs
+went with it.
 
 ```
-gate ─▶ build ─┬─▶ bucket ─▶ deploy   (Pages: the site, or redirects once the release is in the bucket)
-               └─▶ package            (the docs package, to GitHub Packages and CodeArtifact)
+gate ─▶ build ─┬─▶ bucket    (the site's packages, to prod's docs bucket)
+               └─▶ package   (the docs package, to GitHub Packages and CodeArtifact)
 ```
-
-A caller changes nothing: `docs-bucket` and `retire` are on by default.
-`retire: false` keeps the site.
 
 The **docs gate** is `docs-coverage.yml`: on every pull request it counts how
 much of the repository's surface — the exports, operations, commands and
@@ -547,11 +538,6 @@ It fails a pull request only when coverage drops below the base's committed
 that reaches 100% sets — when an item changed and no page covering it did (or
 `beplus-docs ack <id> --reason "…"` says why none needs to), or an item is not
 covered. The base's file decides, never the head's.
-
-To send a site somewhere else, whatever the bucket holds, set `redirect-to` to
-where its pages now live (e.g. `https://docs.beplus.io/<id>/`): it wins over
-`retire`. The build runs as before and still publishes the docs package and the
-bucket's packages, from the real build.
 
 What an agent reads of that site goes onto the package's GitHub release too:
 `docs-bundle.yml` packs the build into `docs-bundle.tgz` (`beplus-docs pack`,
