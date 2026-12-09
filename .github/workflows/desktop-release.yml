@@ -98,8 +98,9 @@
 #     deb.artifactName `<product>_${version}_${arch}.${ext}`, which installs to
 #     /opt/<product>/<executable>; `linux.executableName`, `win.icon`, `linux.icon`, a `protocols` scheme, and
 #     package.json's `desktopName` and `homepage` (`beplus docs show electron`);
-#   - a smoke run: `BE_DESKTOP_SMOKE=1 <app>` loads the console and prints a JSON line last that holds
-#     `"smoke":"ok"` and `"version":"<version>"`; BE_DESKTOP_SMOKE_SHOT=<file> keeps a picture of it.
+#   - a smoke run: `BE_DESKTOP_SMOKE=1 <app>` loads the console and prints a JSON line that holds `"smoke":"ok"`
+#     and `"version":"<version>"`; BE_DESKTOP_SMOKE_SHOT=<file> keeps a picture of it. The checks read the last
+#     line that holds `"smoke":`, so Chromium's log lines around it do not matter.
 #
 # Secrets are passed BY NAME (`secrets:`), not with `inherit`: GitHub passes inherited secrets only
 # to a reusable workflow in the same organization or enterprise. A repository's or an organization's
@@ -523,7 +524,7 @@ jobs:
         run: |
           set -euo pipefail
           RESULT=$(BE_DESKTOP_SMOKE=1 BE_DESKTOP_SMOKE_SHOT="$RUNNER_TEMP/smoke-mac.png" \
-            "release/mac-arm64/${PRODUCT}.app/Contents/MacOS/${PRODUCT}" 2>/dev/null | tail -1)
+            "release/mac-arm64/${PRODUCT}.app/Contents/MacOS/${PRODUCT}" 2>/dev/null | { grep '"smoke":' || true; } | tail -1)
           echo "$RESULT"
           echo "$RESULT" | grep -q '"smoke":"ok"'
           echo "$RESULT" | grep -q "\"version\":\"${VERSION}\""
@@ -683,7 +684,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP "smoke-windows.txt"
           # A GUI app: Start-Process waits for it and keeps what it prints.
           Start-Process -FilePath "release\win-unpacked\$($env:PRODUCT).exe" -Wait -NoNewWindow -RedirectStandardOutput $out
-          $result = Get-Content $out | Select-Object -Last 1
+          $result = Get-Content $out | Where-Object { $_ -match '"smoke":' } | Select-Object -Last 1
           Write-Output $result
           if ($result -notmatch '"smoke":"ok"') { throw "The smoke run did not load the console." }
           if (-not $result.Contains('"version":"' + $env:VERSION + '"')) { throw "The smoke run reports another version." }
@@ -796,10 +797,20 @@ jobs:
           set -euo pipefail
           smoke() {
             local name="$1"; shift
-            local result
+            local out="$RUNNER_TEMP/smoke-linux-$name.txt" status=0 result
             # A copy that cannot have Chromium's sandbox says why in a dialog nobody here answers: the timeout.
-            result=$(BE_DESKTOP_SMOKE=1 BE_DESKTOP_SMOKE_SHOT="$RUNNER_TEMP/smoke-linux-$name.png" timeout 300 xvfb-run -a -s "-screen 0 1440x900x24" "$@" 2>/dev/null | tail -1)
+            BE_DESKTOP_SMOKE=1 BE_DESKTOP_SMOKE_SHOT="$RUNNER_TEMP/smoke-linux-$name.png" timeout 300 xvfb-run -a -s "-screen 0 1440x900x24" "$@" > "$out" 2>/dev/null || status=$?
+            # xvfb-run hands the app's stderr to its stdout, so Chromium's own log lines are in $out too, and one can
+            # come after the smoke line (MRKIT Desktop 0.6.0's .deb): the smoke line is the last line that is one.
+            result=$(grep '"smoke":' "$out" | tail -1 || true)
             echo "$name: $result"
+            if [ "$status" -ne 0 ] || [ -z "$result" ]; then
+              [ -n "$result" ] || echo "::error::The $name smoke run printed no smoke line."
+              [ "$status" -eq 0 ] || echo "::error::The $name smoke run exited $status (124: it timed out)."
+              echo "Its last lines:"
+              tail -20 "$out"
+              return 1
+            fi
             echo "$result" | grep -q '"smoke":"ok"'
             echo "$result" | grep -q "\"version\":\"${VERSION}\""
             [ -z "$SMOKE_MATCH" ] || echo "$result" | grep -qF -- "$SMOKE_MATCH"
