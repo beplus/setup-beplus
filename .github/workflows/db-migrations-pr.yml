@@ -9,6 +9,8 @@
 #      analytics) that no longer resolves, or whose journal is unsound
 #   4. a clean database that can no longer be rebuilt from the committed
 #      migrations, or whose structure no longer matches drizzle/schema.sql
+#      (or, where one is committed, drizzle/schema.snapshot.json — then
+#      uploaded as the run's `schema-snapshot` artifact, DBQ-D4)
 #
 # The checks are the repository's own `beplus db` commands (@beplus/database-tools,
 # resolved from the repository's install, never bundled in the CLI), where the
@@ -321,3 +323,61 @@ jobs:
       - name: Rebuild from migrations + compare schema.sql
         working-directory: ${{ needs.plan.outputs.package }}
         run: beplus db check rebuild --compare
+
+      # 5) The head's schema snapshot (DBQ-D4; @beplus/database-tools 0.1.21 on).
+      #    Step 4 has just compared the committed schema.snapshot.json, beside the
+      #    schema file, byte for byte with the database it rebuilt, so that file IS
+      #    the head's schema; the base is the same file at the merge base. It is
+      #    uploaded as the run's artifact, `schema-snapshot`, for what reads a pull
+      #    request's schema change. Nothing happens when the repository commits no
+      #    snapshot, or when its @beplus/database-tools has no `snapshot` in its
+      #    beplus.features: those tools compared none. To start committing one:
+      #    `beplus db check rebuild --write-schema` in the database package.
+      - name: Find the schema snapshot
+        id: snapshot
+        working-directory: ${{ needs.plan.outputs.package }}
+        env:
+          PACKAGE: ${{ needs.plan.outputs.package }}
+        run: |
+          set -euo pipefail
+          # The schema file `beplus db` compares: database.schemaFile, relative to the package.
+          schema_file="$(jq -r '.database.schemaFile // "drizzle/schema.sql"' "$GITHUB_WORKSPACE/beplus.estate.json")"
+          if [[ "$schema_file" == /* ]] || [[ "/$schema_file/" == */../* ]]; then
+            echo "::warning file=beplus.estate.json::database.schemaFile \"$schema_file\" is not a path inside the database package: no snapshot uploaded."
+            exit 0
+          fi
+          snapshot="$(dirname "$schema_file")/schema.snapshot.json"
+          if [ ! -f "$snapshot" ]; then
+            echo "No committed $snapshot: no snapshot to upload."
+            exit 0
+          fi
+
+          # The tools the rebuild ran, found as `beplus db` finds them: this package's
+          # node_modules, then each parent's.
+          tools=""
+          dir="$PWD"
+          while :; do
+            if [ -f "$dir/node_modules/@beplus/database-tools/package.json" ]; then
+              tools="$dir/node_modules/@beplus/database-tools/package.json"
+              break
+            fi
+            [ "$dir" = / ] && break
+            dir="$(dirname "$dir")"
+          done
+          if [ -z "$tools" ] || ! jq -e '(.beplus.features // []) | index("snapshot")' "$tools" > /dev/null; then
+            version="$( [ -z "$tools" ] || jq -r '.version' "$tools")"
+            echo "::warning file=$PACKAGE/$snapshot::$snapshot is committed, but @beplus/database-tools ${version:-(not found)} takes no snapshots, so the rebuild did not compare it. Bump @beplus/database and @beplus/database-tools to 0.1.21 or later."
+            exit 0
+          fi
+
+          echo "$PACKAGE/$snapshot matched the rebuild; uploading it as schema-snapshot."
+          echo "path=$PACKAGE/$snapshot" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the schema snapshot
+        id: snapshot-upload
+        if: steps.snapshot.outputs.path != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: schema-snapshot
+          path: ${{ steps.snapshot.outputs.path }}
+          if-no-files-found: error

@@ -579,6 +579,14 @@ const DB = {
         why: 'the declaration\'s chains, which this copy never checked in CI (MRKIT: beplus_ai + analytics, only in its local `db:check`)',
         present: (s) => /^npm run db:check:[a-z]+-chain$/.test(String(s.run ?? '')),
       },
+      snapshot: {
+        why: 'the committed schema.snapshot.json, which no copy had: found, and checked against the tools\' `snapshot` feature (DBQ-D4)',
+        present: () => false,
+      },
+      'snapshot-upload': {
+        why: 'uploaded as the run\'s `schema-snapshot` artifact, where the step above found one (DBQ-D4)',
+        present: () => false,
+      },
     },
     removedIfPresent: [],
     behaviour: {},

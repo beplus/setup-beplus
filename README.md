@@ -262,7 +262,10 @@ in the CLI — over `beplus.estate.json`'s `database` section:
   stub-200 registry check (`BE_NPM_CHECK`, below), `rush install` / `rush build
   --to <the database project>`, then `beplus db check`, `db check pending`,
   `db check chains` and `db check rebuild --compare`. It reaches no database but
-  its own service.
+  its own service. Where the repository commits `schema.snapshot.json` beside its
+  schema file and its `@beplus/database-tools` takes snapshots (0.1.21 on), the
+  rebuild compares that too, and the run uploads it as the artifact
+  `schema-snapshot`: the head's schema, as structured JSON.
 - **`db-drift-env.yml`** — nightly and on demand: `beplus db diff migrations
   <env>` for each environment, then each environment against the next, all
   aggregated so one drift does not hide another. Connection strings are the
