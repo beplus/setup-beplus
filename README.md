@@ -265,7 +265,13 @@ in the CLI — over `beplus.estate.json`'s `database` section:
   its own service. Where the repository commits `schema.snapshot.json` beside its
   schema file and its `@beplus/database-tools` takes snapshots (0.1.21 on), the
   rebuild compares that too, and the run uploads it as the artifact
-  `schema-snapshot`: the head's schema, as structured JSON.
+  `schema-snapshot`: the head's schema, as structured JSON. Where its tools
+  declare `lint` (0.1.22 on), it then holds the pull request to the database
+  rules, `BE-GUX-DB-*`: the repository's `beplus-db-tools check lint` against
+  where the change left its base branch (the PR gate's root branch, else the
+  pull request's base). Each finding is annotated on its line and listed in the
+  run's summary; an error fails the check, a warning only shows. Older tools
+  print a notice and pass.
 - **`db-drift-env.yml`** — nightly and on demand: `beplus db diff migrations
   <env>` for each environment, then each environment against the next, all
   aggregated so one drift does not hide another. Connection strings are the
