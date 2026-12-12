@@ -587,6 +587,10 @@ const DB = {
         why: 'uploaded as the run\'s `schema-snapshot` artifact, where the step above found one (DBQ-D4)',
         present: () => false,
       },
+      lint: {
+        why: 'the database rules, BE-GUX-DB-*, which no copy had: the repository\'s `beplus-db-tools check lint` over what the pull request changes, where its tools declare `lint` (DBQ-D5–D7)',
+        present: () => false,
+      },
     },
     removedIfPresent: [],
     behaviour: {},

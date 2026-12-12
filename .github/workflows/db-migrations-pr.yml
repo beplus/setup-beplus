@@ -11,6 +11,9 @@
 #      migrations, or whose structure no longer matches drizzle/schema.sql
 #      (or, where one is committed, drizzle/schema.snapshot.json — then
 #      uploaded as the run's `schema-snapshot` artifact, DBQ-D4)
+#   5. a change that breaks a database rule, BE-GUX-DB-* (DBQ-D5–D7): the
+#      repository's @beplus/database-tools `check lint` over what the pull
+#      request changes; an error fails, a warning shows in the run's summary
 #
 # The checks are the repository's own `beplus db` commands (@beplus/database-tools,
 # resolved from the repository's install, never bundled in the CLI), where the
@@ -129,6 +132,8 @@ jobs:
       project: ${{ steps.database.outputs.project }}
       database: ${{ steps.database.outputs.database }}
       run: ${{ steps.gate.outputs.run || 'true' }}
+      # With the PR gate: the branch the stack leaves from, which the database rules lint against.
+      root: ${{ steps.gate.outputs.root }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -381,3 +386,59 @@ jobs:
           name: schema-snapshot
           path: ${{ steps.snapshot.outputs.path }}
           if-no-files-found: error
+
+      # 6) The database rules, BE-GUX-DB-* (DBQ-D5–D7; @beplus/database-tools 0.1.22
+      #    on): the repository's own `beplus-db-tools check lint`, run from its
+      #    install as the steps above run it, so a CLI pin that predates the rules
+      #    still runs them. squawk, pinned in the tools, and DB-106 lint the
+      #    migrations this pull request adds or edits; the schema rules lint the
+      #    committed schema.snapshot.json, leaving out what the base's own snapshot
+      #    has. The base is where the stack leaves its root branch (the PR gate's),
+      #    else the pull request's base branch. Each finding is annotated on its
+      #    line and listed in the run's summary. An error fails the step; a warning
+      #    only shows. On a push there is no change to judge, and with tools that
+      #    have no `lint` in their beplus.features it says so and passes.
+      - name: Database rules
+        id: lint
+        if: github.event_name == 'pull_request'
+        working-directory: ${{ needs.plan.outputs.package }}
+        env:
+          BASE_BRANCH: ${{ needs.plan.outputs.root || github.base_ref }}
+        run: |
+          set -euo pipefail
+          tools=""
+          dir="$PWD"
+          while :; do
+            if [ -f "$dir/node_modules/@beplus/database-tools/package.json" ]; then
+              tools="$dir/node_modules/@beplus/database-tools"
+              break
+            fi
+            [ "$dir" = / ] && break
+            dir="$(dirname "$dir")"
+          done
+          if [ -z "$tools" ] || ! jq -e '(.beplus.features // []) | index("lint")' "$tools/package.json" > /dev/null; then
+            version="$( [ -z "$tools" ] || jq -r '.version' "$tools/package.json")"
+            echo "::notice::@beplus/database-tools ${version:-(not found)} has no check lint: the database rules did not run. Bump @beplus/database and @beplus/database-tools to 0.1.22 or later."
+            exit 0
+          fi
+          if ! [[ "$BASE_BRANCH" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || [[ "/$BASE_BRANCH/" == */../* ]]; then
+            echo "::error::the base branch \"$BASE_BRANCH\" is not a branch name."
+            exit 1
+          fi
+
+          # The checkout is shallow: the history down to where the change left its base.
+          refspec="+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --quiet --unshallow origin "$refspec"
+          else
+            git fetch --no-tags --quiet origin "$refspec"
+          fi
+
+          # What `beplus db` passes: the section's migrator and schema file.
+          manifest="$GITHUB_WORKSPACE/beplus.estate.json"
+          migrator="$(jq -r '.database.migrator // empty' "$manifest")"
+          migrator="${migrator:-$(jq -r '.name' package.json)/migrate}"
+          schema_file="$(jq -r '.database.schemaFile // "drizzle/schema.sql"' "$manifest")"
+          bin="$tools/$(jq -r '.bin["beplus-db-tools"]' "$tools/package.json")"
+          node "$bin" check lint --migrator "$migrator" --schema-file "$schema_file" \
+            --base "origin/$BASE_BRANCH" --github --summary "$GITHUB_STEP_SUMMARY"
