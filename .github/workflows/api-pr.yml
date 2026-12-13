@@ -1,0 +1,423 @@
+# The pull-request gate for an API's Smithy models — once.
+# --------------------------------------------------------
+# A product on the beplus API pattern (bepluscloud/ai, Mountaineer) keeps its
+# Smithy models in one package (`packages/data/api`) beside the modules
+# @beplus/api-codegen generates from them (`src/generated/api.ts`,
+# `src/generated/openapi.ts`). The package's `npm run api:check` rebuilds the
+# model and fails when the committed code is not what the models say. It needs
+# the Smithy CLI, and no CI job had one, so a pull request could change a
+# `.smithy` file without its generated code and pass every check. This is that
+# job (API Quality Control, phase A0, APQ-D5):
+#
+#   1. reads the API package (the `package` input) and its Rush project (its
+#      package.json `name`, unless `project` names it);
+#   2. Node, the beplus CLI the repository pins, `beplus npm auth` and the
+#      stub-200 registry check, then `rush install --to <project>`: the package's
+#      own @beplus/api-codegen and @beplus/api-model, which `smithy build` imports;
+#   3. the Smithy CLI, a pinned release (`smithy-version`, 1.56.0, the version
+#      both products' smithy-build.json and MRKIT's mrkit-contract.yml pin),
+#      checked by its sha256. It is a jlink image with its own JVM: no Java, no
+#      Gradle. Cached by version; the Maven artifacts smithy-build.json asks for
+#      (~/.m2/repository) are cached by version and that file;
+#   4. `npm run api:check` in the package.
+#
+# The later phases of API Quality Control add their steps to the same job, after
+# `api:check` (which proves the generated code is the models'): the head's
+# api.snapshot.json written again and compared, the diff against the base, the
+# BE-GUX-API-* lint, the upload and the run's summary. `plan` already hands on
+# the stack's root (the base they compare against) and the package.
+#
+# What stays in the repository is what is the repository's: when it runs, the
+# permissions it grants, the concurrency group:
+#
+#   name: API (PR-safe)
+#   on:
+#     pull_request:
+#       types: [opened, synchronize, reopened, ready_for_review]
+#     push:
+#       branches: [dev]
+#       paths: ["packages/data/api/**"]
+#   permissions:
+#     contents: read
+#     pull-requests: read
+#   concurrency:
+#     group: api-pr-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+#     cancel-in-progress: true
+#   jobs:
+#     checks:
+#       if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+#       uses: beplus/setup-beplus/.github/workflows/api-pr.yml@v2
+#       with:
+#         pr-gate: true
+#         github-environment: dev   # only where BE_NPM_TOKEN is an environment secret
+#       secrets: inherit
+#
+# It reaches no database and no running server, reads no connection secret and
+# assumes no AWS role. The only secret it uses is BE_NPM_TOKEN, for the private
+# registry.
+
+name: API (PR-safe)
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: >-
+          The API package, relative to the repository: the folder that holds the
+          Smithy models (smithy-build.json) and whose package.json has `api:check`.
+        required: false
+        type: string
+        default: packages/data/api
+      project:
+        description: >-
+          The Rush project `rush install --to` names. Default: the package's
+          package.json `name`.
+        required: false
+        type: string
+        default: ""
+      smithy-version:
+        description: >-
+          The Smithy CLI release. Keep it the version smithy-build.json's Maven
+          dependencies name. 1.56.0's sha256 is pinned here; another version needs
+          `smithy-sha256`, or is checked against the release's own .sha256 file
+          with a warning.
+        required: false
+        type: string
+        default: "1.56.0"
+      smithy-sha256:
+        description: >-
+          The sha256 of smithy-cli-linux-<arch>.zip for `smithy-version`, when it is
+          not 1.56.0. Empty: the pinned one, else the release's .sha256 file.
+        required: false
+        type: string
+        default: ""
+      node-version:
+        description: "Node.js version."
+        required: false
+        type: string
+        default: "22.14"
+      github-environment:
+        description: >-
+          The GitHub environment the job claims, when BE_NPM_TOKEN is an
+          environment secret there (bepluscloud, MRKIT: `dev`). Its branch policy
+          must then admit every branch the caller runs on. Empty (the default):
+          none — the token is a repository or organization secret.
+        required: false
+        type: string
+        default: ""
+      timeout-minutes:
+        description: "The checks job's timeout."
+        required: false
+        type: number
+        default: 20
+      pr-gate:
+        description: >-
+          The PR gate (pr-gate/, PR-GATE.md): a draft checks nothing, only the top PR
+          of a stack checks (its tree holds every PR below it), and only when the
+          stack changes a file under `package` or one of `gate-paths` (the
+          workflows, rush.json, beplus.estate.json and Rush's config always count).
+          Off: every run the caller's triggers start runs. Turn it on together with,
+          in the caller: `types: [opened, synchronize, reopened, ready_for_review]` on
+          `pull_request`, NO `paths:` filter there, and `pull-requests: read`.
+        required: false
+        type: boolean
+        default: false
+      gate-paths:
+        description: >-
+          With `pr-gate`: more globs, one per line (`*` crosses `/`), that run the
+          checks besides a change under `package`.
+        required: false
+        type: string
+        default: ""
+    secrets:
+      BE_NPM_TOKEN:
+        description: >-
+          npm.beplus.cloud token for the @beplus scope. `secrets: inherit` (or, for
+          an environment secret, `github-environment`) is all a caller passes.
+        required: false
+
+# No workflow-wide `permissions`: `plan` takes the caller's token as it is, so the PR gate
+# reads pull requests where the caller grants `pull-requests: read` (a called workflow
+# asking for more than its caller grants would fail every caller that does not).
+jobs:
+  # Every value comes from the inputs or the pull request's own tree, so each is
+  # validated here before a later step uses it as a path or a name.
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.api.outputs.package }}
+      project: ${{ steps.api.outputs.project }}
+      run: ${{ steps.gate.outputs.run || 'true' }}
+      # The gate refused the PR (PG-D8: it pins an open effort's prerelease), or failed:
+      # `checks` runs and fails, so a required check never reads "skipped" for it.
+      refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
+      # With the PR gate: the branch the stack leaves from, the base a change is
+      # compared with.
+      root: ${{ steps.gate.outputs.root }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Read the API package
+        id: api
+        env:
+          INPUT_PACKAGE: ${{ inputs.package }}
+          INPUT_PROJECT: ${{ inputs.project }}
+          SMITHY_VERSION: ${{ inputs.smithy-version }}
+          SMITHY_SHA256: ${{ inputs.smithy-sha256 }}
+        run: |
+          set -euo pipefail
+          package="${INPUT_PACKAGE%/}"
+          if ! [[ "$package" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$ ]] || [[ "/$package/" == */../* ]]; then
+            echo "::error::the \`package\` input: \"$package\" is not a relative directory in this repository."
+            exit 1
+          fi
+          if [ ! -f "$package/package.json" ]; then
+            echo "::error::the \`package\` input is \"$package\", which has no package.json — set it to the directory of the repository's API package."
+            exit 1
+          fi
+          if [ ! -f "$package/smithy-build.json" ]; then
+            echo "::error file=$package/package.json::$package has no smithy-build.json: it is not a Smithy model package."
+            exit 1
+          fi
+          if ! jq -e '.scripts["api:check"] // empty' "$package/package.json" > /dev/null; then
+            echo "::error file=$package/package.json::$package/package.json has no \`api:check\` script (smithy build, then beplus-api-codegen --check)."
+            exit 1
+          fi
+
+          project="${INPUT_PROJECT:-$(jq -r '.name // empty' "$package/package.json")}"
+          if ! [[ "$project" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$ ]]; then
+            if [ -n "$INPUT_PROJECT" ]; then
+              echo "::error::the \`project\` input: \"$project\" is not a Rush project name."
+            else
+              echo "::error file=$package/package.json::\"$project\" is not a Rush project name."
+            fi
+            exit 1
+          fi
+
+          if ! [[ "$SMITHY_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the \`smithy-version\` input: \"$SMITHY_VERSION\" is not a release version (1.56.0)."
+            exit 1
+          fi
+          if [ -n "$SMITHY_SHA256" ] && ! [[ "$SMITHY_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the \`smithy-sha256\` input is not a sha256 (64 lower-case hex digits)."
+            exit 1
+          fi
+
+          echo "API package $package ($project), Smithy CLI $SMITHY_VERSION"
+          {
+            echo "package=$package"
+            echo "project=$project"
+          } >> "$GITHUB_OUTPUT"
+
+      # Last in `plan`: it checks out the PR's head with its history.
+      - name: PR gate
+        id: gate
+        if: inputs.pr-gate
+        uses: beplus/setup-beplus/pr-gate@v2
+        continue-on-error: true
+        with:
+          stack: top-only
+          paths: |
+            ${{ steps.api.outputs.package }}/*
+            ${{ inputs.gate-paths }}
+          node-version: ${{ inputs.node-version }}
+
+  checks:
+    name: models + generated code
+    needs: plan
+    # The PR gate's answer; without it, always. Skipped reports "skipped", never pending.
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Where BE_NPM_TOKEN is an environment secret the job has to claim the
+    # environment to see it, and the environment's branch policy must then admit
+    # every branch the caller runs on. Empty: no environment.
+    environment: ${{ inputs.github-environment }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+
+    steps:
+      - name: Refused by the PR gate
+        if: needs.plan.outputs.refused == 'true'
+        run: |
+          echo "::error title=PR gate::The PR gate refused this PR (the plan job says why: a pin of an open effort's prerelease, PG-D8)."
+          exit 1
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      # Keyed by the project, as app-ci.yml keys its own: `install --to` installs a subset.
+      # RESTORED here, SAVED only off a pull request: a cache a PR saves is scoped to that
+      # PR's ref, and no other PR can read it (PR-GATE.md, "The cache every PR reads").
+      - name: Restore the Rush and pnpm cache
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            common/temp
+          key: ${{ runner.os }}-${{ runner.arch }}-rush-${{ needs.plan.outputs.project }}-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-rush-${{ needs.plan.outputs.project }}-
+            ${{ runner.os }}-${{ runner.arch }}-rush-
+
+      # @beplus/* lives on npm.beplus.cloud; this writes the token into
+      # ~/.npmrc, and installs the beplus CLI the repository pins
+      # (beplus.estate.json → cli.version); `vars.BE_CLI_VERSION` still wins
+      # when it is set.
+      - name: Authenticate the @beplus scope
+        uses: beplus/setup-beplus/cli@v2
+        env:
+          BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
+          BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}
+        with:
+          BE_CLI_VERSION: ${{ vars.BE_CLI_VERSION }}
+          BE_NPM_AUTH: true
+          # ⚠️ AND PROVE IT WORKED. npm.beplus.cloud answers a read it cannot
+          # authenticate with HTTP 200 and a stub body, never 401, so a token
+          # that did not reach this job fails nothing until pnpm, minutes later.
+          # This asks the registry for ONE @beplus package the API package
+          # depends on (one request) and fails here, naming the cause.
+          BE_NPM_CHECK: ${{ needs.plan.outputs.package }}
+
+      # The package's @beplus/api-model (the prelude smithy-build.json imports from
+      # node_modules) and @beplus/api-codegen (the generator `--check` runs). Nothing
+      # needs building: `api:check` reads the models and the committed generated code.
+      - name: Rush install
+        env:
+          PROJECT: ${{ needs.plan.outputs.project }}
+        run: node common/scripts/install-run-rush.js install --to "$PROJECT"
+
+      - name: Save the Rush and pnpm cache
+        if: github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            common/temp
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # A release never changes, so its cache is saved on a miss on any event, a pull
+      # request's included (one save per ref scope, ~28 MB; never stale). The caller's
+      # push to its working branch fills the scope every PR into it reads.
+      - name: Restore the Smithy CLI
+        id: smithy-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.local/smithy/${{ inputs.smithy-version }}
+          key: smithy-cli-${{ inputs.smithy-version }}-${{ runner.os }}-${{ runner.arch }}
+
+      # The release's zip IS a relocatable jlink image (bin/ and lib/ with its own JVM):
+      # unpacked, its bin/ goes on PATH. No Java, no Gradle (MRKIT's mrkit-contract.yml).
+      - name: Install the Smithy CLI
+        if: steps.smithy-cache.outputs.cache-hit != 'true'
+        env:
+          SMITHY_VERSION: ${{ inputs.smithy-version }}
+          SMITHY_SHA256: ${{ inputs.smithy-sha256 }}
+        run: |
+          set -euo pipefail
+          home="$HOME/.local/smithy/$SMITHY_VERSION"
+          case "$RUNNER_ARCH" in
+            X64) arch=x86_64 ;;
+            ARM64) arch=aarch64 ;;
+            *) echo "::error::the Smithy CLI has no Linux release for $RUNNER_ARCH."; exit 1 ;;
+          esac
+          asset="smithy-cli-linux-$arch"
+          url="https://github.com/smithy-lang/smithy/releases/download/$SMITHY_VERSION/$asset.zip"
+
+          # The pinned checksums, read from the release's .sha256 files on 2026-12-13.
+          expected="$SMITHY_SHA256"
+          if [ -z "$expected" ]; then
+            case "$SMITHY_VERSION/$arch" in
+              1.56.0/x86_64) expected=f8e2520ac704ff44920e95e5fbb3bbf2e9454b8d8abf0870560f9d78982deb8e ;;
+              1.56.0/aarch64) expected=3e86e7bfbb6ec76b7f3569b0c2060de60c439a15343391f3a9b30d77c35046ae ;;
+              *)
+                expected="$(curl -fsSL --retry 3 "$url.sha256" | tr -d '[:space:]')"
+                echo "::warning::Smithy CLI $SMITHY_VERSION's sha256 is not pinned here: checked against the release's own $asset.zip.sha256. Pass \`smithy-sha256\` to pin it."
+                ;;
+            esac
+          fi
+
+          start=$SECONDS
+          work="$(mktemp -d)"
+          curl -fsSL --retry 3 "$url" -o "$work/smithy.zip"
+          echo "$expected  $work/smithy.zip" | sha256sum -c --quiet - || {
+            echo "::error::$asset.zip of Smithy $SMITHY_VERSION does not have the sha256 $expected."
+            exit 1
+          }
+          unzip -q "$work/smithy.zip" -d "$work"
+          rm -rf "$home"
+          mkdir -p "$(dirname "$home")"
+          mv "$work/$asset" "$home"
+          rm -rf "$work"
+          echo "Smithy CLI $SMITHY_VERSION downloaded and unpacked in $((SECONDS - start))s."
+
+      - name: Save the Smithy CLI
+        if: steps.smithy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.local/smithy/${{ inputs.smithy-version }}
+          key: ${{ steps.smithy-cache.outputs.cache-primary-key }}
+
+      - name: Put the Smithy CLI on PATH
+        env:
+          SMITHY_VERSION: ${{ inputs.smithy-version }}
+          CACHE_HIT: ${{ steps.smithy-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          home="$HOME/.local/smithy/$SMITHY_VERSION"
+          version="$("$home/bin/smithy" --version | tr -d '[:space:]')"
+          if [ "$version" != "$SMITHY_VERSION" ]; then
+            echo "::error::$home/bin/smithy is $version, not $SMITHY_VERSION."
+            exit 1
+          fi
+          echo "$home/bin" >> "$GITHUB_PATH"
+          echo "Smithy CLI $version ($([ "$CACHE_HIT" = true ] && echo 'from the cache' || echo 'downloaded'))."
+
+      # What smithy-build.json's `maven.dependencies` name (smithy-aws-traits,
+      # smithy-openapi), which `smithy build` resolves into ~/.m2/repository.
+      - name: Restore the Smithy Maven artifacts
+        id: maven-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository
+          key: smithy-maven-${{ inputs.smithy-version }}-${{ runner.os }}-${{ hashFiles(format('{0}/smithy-build.json', needs.plan.outputs.package)) }}
+          restore-keys: |
+            smithy-maven-${{ inputs.smithy-version }}-${{ runner.os }}-
+
+      # 1) The models build, every validator passes (the @beplus/api-model prelude's
+      #    included), and the committed generated code is exactly what
+      #    beplus-api-codegen and scripts/openapi.mjs write from them (APQ-D5).
+      - name: api:check
+        id: check
+        working-directory: ${{ needs.plan.outputs.package }}
+        env:
+          PACKAGE: ${{ needs.plan.outputs.package }}
+        run: |
+          set -uo pipefail
+          start=$SECONDS
+          npm run api:check
+          rc=$?
+          took=$((SECONDS - start))
+          {
+            echo "### API models in \`$PACKAGE\`"
+            echo
+            if [ "$rc" -eq 0 ]; then
+              echo "✅ \`npm run api:check\` (${took}s): the models build, and the committed generated code is what they generate."
+            else
+              echo "❌ \`npm run api:check\` exited with $rc (${took}s). When the generated code is behind its models, run \`npm run api:build\` in \`$PACKAGE\` and commit what it writes."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=api:check failed in $PACKAGE::The models do not build, or the committed generated code is not what they generate: run \`npm run api:build\` in $PACKAGE and commit what it writes."
+          fi
+          exit "$rc"
+
+      - name: Save the Smithy Maven artifacts
+        if: steps.maven-cache.outputs.cache-hit != 'true' && steps.check.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
