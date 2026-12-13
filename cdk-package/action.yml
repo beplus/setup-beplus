@@ -21,7 +21,7 @@ description: >-
 
 # ┌─ WHAT THIS IS FOR ────────────────────────────────────────────────────────┐
 # │ Every one of the six CDK apps needs the same eight things done to it       │
-# │ before `cdk` can say anything useful: node 22.14, an authenticated @beplus  │
+# │ before `cdk` can say anything useful: Node (else 22.14), authenticated      │
 # │ scope, a Rush install scoped to that package, a Rush build, AWS credentials │
 # │ from OIDC, the pinned CDK CLI, BE_ENVIRONMENT, and a stack selector that    │
 # │ addresses the stacks INSIDE a cdk.Stage rather than `--all`, which does not │
@@ -75,6 +75,12 @@ inputs:
   aws-region:
     required: false
     default: us-east-1
+  node-version:
+    description: >-
+      Node.js version. Empty is 22.14. Pass `vars.BE_NODE_VERSION` when the
+      repository sets it; a composite action cannot read `vars` itself.
+    required: false
+    default: ""
   cli-version:
     description: >-
       Which beplus CLI to install. Empty (the default) installs the version the
@@ -109,7 +115,7 @@ runs:
 
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
-        node-version: 22.14
+        node-version: ${{ inputs.node-version || '22.14' }}
 
     # @beplus/* lives on npm.beplus.cloud (routed by common/config/rush/.npmrc).
     # Without the token pnpm still gets HTTP 200 from the proxy — with a stub

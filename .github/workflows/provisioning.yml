@@ -25,10 +25,10 @@ on:
         required: true
         type: string
       node-version:
-        description: "Node.js version."
+        description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
 
 permissions:
   id-token: write
@@ -50,7 +50,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       - uses: beplus/setup-beplus/cli@v2
         env:

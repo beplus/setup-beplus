@@ -59,10 +59,10 @@ on:
         type: string
         default: ""
       node-version:
-        description: "Node.js version."
+        description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
       pr-gate:
         description: "The PR gate (pr-gate/, PR-GATE.md): a draft runs nothing, and in a stack only the top PR runs. Turn it on with the caller's `ready_for_review` trigger and `pull-requests: read`."
         required: false
@@ -87,6 +87,7 @@ jobs:
         with:
           stack: top-only
           paths: ${{ inputs.gate-paths }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
   coverage:
     name: Docs coverage
@@ -105,7 +106,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       - uses: beplus/setup-beplus/cli@v2
         env:

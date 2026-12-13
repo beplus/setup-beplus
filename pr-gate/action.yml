@@ -72,9 +72,12 @@ inputs:
       common/config/rush/.npmrc*
       common/scripts/*
   node-version:
-    description: "Node.js for Rush, with `projects` (rush.json's nodeSupportedVersionRange holds it)."
+    description: >-
+      Node.js for Rush, with `projects` (rush.json's nodeSupportedVersionRange holds it).
+      Empty is 22.14. Callers pass `vars.BE_NODE_VERSION` when the repository sets it;
+      a composite action cannot read `vars` itself.
     required: false
-    default: "22.14"
+    default: ""
   prerelease-pins:
     description: >-
       `true` (the default): a PR whose stack leaves from `pins-base` is refused (the step
@@ -211,7 +214,7 @@ runs:
         || (inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base))
       uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
-        node-version: ${{ inputs.node-version }}
+        node-version: ${{ inputs.node-version || '22.14' }}
 
     # The pins alone, when nothing above fetched the tree: the package.json files of the top's head.
     - name: Fetch the pins

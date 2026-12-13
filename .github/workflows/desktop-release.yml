@@ -191,10 +191,10 @@ on:
         type: string
         default: ""
       node-version:
-        description: Node for every job.
+        description: "Node for every job. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
       test:
         description: The tests, in app-dir, before the Mac pack.
         required: false
@@ -420,7 +420,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       - name: The caller's build settings
         env:
@@ -589,7 +589,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       # The Trusted Signing account and profile come from the environment's variables, and the
       # caller's build-env can name them instead (its lines go last, so they win).
@@ -735,7 +735,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       - name: The caller's build settings
         env:
@@ -880,7 +880,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       - uses: beplus/setup-beplus/cli@v2
         env:

@@ -27,10 +27,10 @@ on:
         required: true
         type: string
       node-version:
-        description: "Node.js version."
+        description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
       versioning-checks:
         description: >-
           Run the versioning dry-run, the version-policy consistency check and the
@@ -118,6 +118,7 @@ jobs:
         continue-on-error: true
         with:
           stack: top-only
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
   validate:
     name: Validate Changes
@@ -156,7 +157,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       # Restored on every run, saved only off a pull request: a PR's cache is scoped to its
       # own ref, so no other PR reads it (rush-cache.yml saves the one they all read).

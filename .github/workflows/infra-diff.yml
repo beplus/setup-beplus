@@ -20,7 +20,8 @@
 # to the copies it replaces, bar the CLI version: `vars.BE_CLI_VERSION || '2'`
 # floated on the newest 2.x; empty now installs the repository's pin
 # (beplus.estate.json → cli.version, `be auto`; BE-213), and the variable still
-# wins when it is set. `scripts/verify-callers.mjs infra-diff` proves it.
+# wins when it is set — and Node for cdk-package and the PR gate:
+# `vars.BE_NODE_VERSION`, else 22.14. `scripts/verify-callers.mjs infra-diff` proves it.
 #
 # What stays in the repository is what is the repository's: when it runs (the
 # paths), the permissions it grants, and the concurrency group.
@@ -169,6 +170,7 @@ jobs:
         with:
           stack: ${{ inputs.gate-paths != '' && 'top-only' || 'every' }}
           paths: ${{ inputs.gate-paths }}
+          node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
 
   diff:
     name: ${{ matrix.package }} · ${{ matrix.env }}
@@ -193,6 +195,7 @@ jobs:
       - uses: beplus/setup-beplus/cdk-package@v2
         with:
           cli-version: ${{ vars.BE_CLI_VERSION }}
+          node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
           package: ${{ matrix.package }}
           env: ${{ matrix.env }}
           mode: diff
