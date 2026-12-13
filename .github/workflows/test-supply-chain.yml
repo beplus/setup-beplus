@@ -1,7 +1,8 @@
 # What CI takes from outside, held to a commit or a checksum (bepluscloud security CI-10): every action
 # the shared workflows and actions use is pinned by commit (test/pins.sh), and app-ci's `secrets` job
 # installs its pinned gitleaks, refuses a wrong checksum, and scans what a stack adds since it left its
-# root, redacted (test/app-ci/secrets.sh). The `cli` action's pinned `be` is test-cli.yml's `be-pin`.
+# root, redacted (test/app-ci/secrets.sh); api-pr's `checks` installs its pinned Smithy CLI and refuses a
+# wrong checksum (test/api-pr/smithy.sh). The `cli` action's pinned `be` is test-cli.yml's `be-pin`.
 name: Test supply chain
 
 on:
@@ -12,6 +13,7 @@ on:
       - "*/action.yml"
       - test/pins.sh
       - test/app-ci/**
+      - test/api-pr/**
   push:
     branches: [main]
     paths:
@@ -19,6 +21,7 @@ on:
       - "*/action.yml"
       - test/pins.sh
       - test/app-ci/**
+      - test/api-pr/**
 
 permissions:
   contents: read
@@ -37,3 +40,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: test/app-ci/secrets.sh
+
+  smithy:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: test/api-pr/smithy.sh

@@ -337,6 +337,50 @@ caller plus these workflows reproduce the files it replaced: it runs the shared
 plan step on the estate's own manifest, compares every job and step, and runs the
 drift job's rewritten guard and comparison side by side with the copies'.
 
+An estate on the beplus API pattern gets **`api-pr.yml`**: its Smithy models
+checked on a pull request (API Quality Control, phase A0, APQ-D5). The package's
+`npm run api:check` builds the models and fails when the committed generated code
+(`src/generated/api.ts`, `openapi.ts`) is not what they generate. It needs the
+Smithy CLI, which no CI job had.
+
+- **plan** reads the API package (`package`, default `packages/data/api`: it must
+  have a `smithy-build.json` and an `api:check` script) and its Rush project (its
+  package.json `name`, unless `project` names it). With `pr-gate`, only a stack
+  that changes a file under the package (or `gate-paths`) runs.
+- **checks** sets up Node, the pinned beplus CLI and `beplus npm auth`, then
+  `rush install --to <project>` (nothing is built). It installs the Smithy CLI
+  release `smithy-version` (1.56.0, the version the products' `smithy-build.json`
+  name), a jlink image with its own JVM, checked by its pinned sha256 and cached by
+  version, and caches the Maven artifacts `smithy-build.json` names. Then it runs
+  `npm run api:check` in the package.
+- The later phases add their steps to the same job: the API snapshot, its diff
+  against the base, the `BE-GUX-API-*` lint, the upload and the summary.
+
+```yaml
+# .github/workflows/api-pr.yml — keep your own triggers
+name: API (PR-safe)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [dev]
+    paths: ["packages/data/api/**"]   # fills the Smithy cache every PR into dev reads
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: api-pr-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: beplus/setup-beplus/.github/workflows/api-pr.yml@v2
+    with:
+      pr-gate: true
+      github-environment: dev   # only where BE_NPM_TOKEN is an environment secret
+    secrets: inherit
+```
+
 An estate's application gets **`app-ci.yml`**: its own type check and tests on a
 pull request, and its integration suites against a real Postgres with every
 migration chain applied. `library-ci.yml` is a library's gate (change files,

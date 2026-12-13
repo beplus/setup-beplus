@@ -135,6 +135,7 @@ jobs:
 | `library-ci.yml` | draft, top-only. Claims the environment of the stack's root, not the PR's base |
 | `docs-pages.yml` | draft, top-only, and `gate-paths` when given, for pull requests (a push builds and publishes as before) |
 | `db-migrations-pr.yml` | draft, top-only, the database project's Rush impact (or `gate-paths` instead) |
+| `api-pr.yml` | draft, top-only, a change under the API `package` (or one of `gate-paths` besides) |
 | `infra-diff.yml` | draft, top-only with `gate-paths` (else every ready PR, as its `paths:` caller had it) |
 
 A called workflow cannot ask for more than its caller grants, and asking fails
