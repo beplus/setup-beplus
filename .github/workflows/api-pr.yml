@@ -92,10 +92,10 @@ on:
         type: string
         default: ""
       node-version:
-        description: "Node.js version."
+        description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
       github-environment:
         description: >-
           The GitHub environment the job claims, when BE_NPM_TOKEN is an
@@ -221,7 +221,7 @@ jobs:
           paths: |
             ${{ steps.api.outputs.package }}/*
             ${{ inputs.gate-paths }}
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
   checks:
     name: models + generated code
@@ -248,7 +248,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       # Keyed by the project, as app-ci.yml keys its own: `install --to` installs a subset.
       # RESTORED here, SAVED only off a pull request: a cache a PR saves is scoped to that

@@ -167,7 +167,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22.14
+          node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
 
       - name: The token a real install needs
         if: ${{ matrix.expect == 'installed' }}

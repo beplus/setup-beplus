@@ -118,10 +118,10 @@ on:
         type: boolean
         default: true
       node-version:
-        description: "Node.js version."
+        description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
       github-environment:
         description: >-
           The GitHub environment the job claims, when BE_NPM_TOKEN is an
@@ -323,7 +323,7 @@ jobs:
           stack: top-only
           projects: ${{ inputs.gate-paths == '' && inputs.project || '' }}
           paths: ${{ steps.weigh.outputs.paths }}
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
   checks:
     name: checks
@@ -368,7 +368,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       # Keyed by the project too: `install --to` installs a subset, and
       # db-migrations-pr.yml saves its own, smaller one under the plain key.

@@ -192,6 +192,7 @@ jobs:
         uses: beplus/setup-beplus/pr-gate@v2
         with:
           stack: top-only
+          node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
           projects: ${{ inputs.gate-paths == '' && steps.database.outputs.project || '' }}
           paths: |
             beplus.estate.json
@@ -243,7 +244,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22.14
+          node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
 
       # Restored on every run, saved only off a pull request (the push to dev this
       # workflow also runs on): a PR's cache is scoped to its own ref, and no other PR

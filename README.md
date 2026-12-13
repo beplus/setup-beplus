@@ -438,7 +438,7 @@ jobs:
 | `build` | `dependencies` | `dependencies` (`--to-except`), `project` (`--to`) or `none` |
 | `working-directory` | the project's folder | Where `setup` and `checks` run |
 | `github-environment` | none | The environment holding `BE_NPM_TOKEN` (bepluscloud, MRKIT: `dev`) |
-| `node-version` | `22.14` | |
+| `node-version` | empty | Repository variable `BE_NODE_VERSION`, then `22.14` |
 | `timeout-minutes` | `40` | The checks job's |
 | `uix-check` | `false` | Runs `uix-check` (the bin of `@beplus/uix` 0.66.0+) as the first check; see below |
 | `secret-scan` | `true` | gitleaks over the stack's new commits, in a job of its own; see below |
@@ -763,7 +763,7 @@ last, holding `"smoke":"ok"` and `"version":"<version>"`.
 | `linux-check` | none | More checks of the installed x64 .deb after its smoke run (the beplus app: its Terminal) |
 | `build-env` | none | `KEY=VALUE` lines for every pack and smoke run (not secrets) |
 | `smoke-match` | none | A string the smoke line must also hold (e.g. the console's origin) |
-| `node-version`, `aws-region` | `22.14`, `us-east-1` | |
+| `node-version`, `aws-region` | `BE_NODE_VERSION` then `22.14`, `us-east-1` | |
 
 Secrets go **by name**, all ten of them as above, because GitHub passes
 `inherit` only to a workflow of the same organization or enterprise. A

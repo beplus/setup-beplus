@@ -51,10 +51,10 @@ on:
         type: string
         default: ""
       node-version:
-        description: "Node.js version."
+        description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
         type: string
-        default: "22.14"
+        default: ""
       github-environment:
         description: "The environment that holds BE_NPM_TOKEN, where it is an environment secret."
         required: false
@@ -81,7 +81,7 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
       - name: Is it saved already
         id: cache

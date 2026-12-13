@@ -456,13 +456,22 @@ const infraDiff = (argv) => {
         const target = substitute(theirs, intendedPairs, iHits);
         dHits.forEach((n, j) => { derivedHits[j] += n; });
         iHits.forEach((n, j) => { intendedHits[j] += n; });
+        // Composite actions cannot read `vars`, so the workflow passes the repository
+        // variable. The copies pinned Node inside the action; the key is new.
+        const nodeFromRepo = resolved.with?.['node-version'] === "${{ vars.BE_NODE_VERSION || '22.14' }}"
+          && theirs.with?.['node-version'] === undefined;
+        if (nodeFromRepo) {
+          const { 'node-version': _nodeVersion, ...rest } = resolved.with;
+          resolved.with = rest;
+        }
         if (canon(resolved) === canon(target)) {
           const why = [
             ...DERIVED.filter((_, j) => dHits[j]).map((d) => d.what),
             ...INTENDED.filter((_, j) => iHits[j]).map((d) => `intended: ${d.what}`),
+            ...(nodeFromRepo ? ['intended: Node from BE_NODE_VERSION, else 22.14'] : []),
           ];
-          if (iHits.some(Boolean)) counts.intended += 1; else counts.derived += 1;
-          console.log(`    ${iHits.some(Boolean) ? '~' : '✓'} ${label} ${why.join('; ')}`);
+          if (iHits.some(Boolean) || nodeFromRepo) counts.intended += 1; else counts.derived += 1;
+          console.log(`    ${iHits.some(Boolean) || nodeFromRepo ? '~' : '✓'} ${label} ${why.join('; ')}`);
         } else {
           counts.divergent += 1;
           problems.push(`job "${jobName}" step ${i + 1} "${stepKey(mine)}" differs\n        had:  ${canon(target)}\n        gets: ${canon(resolved)}`);
@@ -522,6 +531,15 @@ const PINNED_SERVER = 'pgvector/pgvector:0.8.7-pg16';
 
 /** Rewrites of the COPY's step: what the shared workflow does differently on purpose. `null`: not this step. */
 const COMMON_STEP_INTENDED = [
+  {
+    what: 'Node: repository variable BE_NODE_VERSION, else 22.14 (the fallback stays 22.14)',
+    apply: (s) => {
+      if (!/actions\/setup-node@/.test(String(s.uses ?? ''))) return null;
+      const version = s.with?.['node-version'];
+      if (version !== '22.14' && version !== 22.14) return null;
+      return { ...s, with: { ...s.with, 'node-version': "${{ vars.BE_NODE_VERSION || '22.14' }}" } };
+    },
+  },
   {
     what: "CLI: the repository's pin (`be auto`), not `vars.BE_CLI_VERSION || '2'` / `latest` — BE-213",
     apply: (s) => CLI_ACTION.test(s.uses ?? '') && ["${{ vars.BE_CLI_VERSION || '2' }}", 'latest'].includes(s.with?.BE_CLI_VERSION)
