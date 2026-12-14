@@ -47,6 +47,21 @@ takes it as `pr-gate: true`, off by default. See [PR-GATE.md](./pr-gate/PR-GATE.
     projects: "@bepluscloud/console"
 ```
 
+### [`change-files`](./change-files/action.yml)
+Refuses a Rush change file of type `none` for a package whose shipped files the pull
+request changes: its source, or its `package.json` beyond `devDependencies` and
+`scripts` (`engines`, `dependencies`, `exports`, …). Rush holds a `none` change until a
+real bump, so such a PR merges, releases nothing, and dev's Publish fails on an empty
+version commit. `none` stays right for docs, tests, a README, devDependencies and
+scripts; a lock-step package is left to its policy. library-ci.yml runs it on every
+pull request (`none-check`, on by default).
+
+```yaml
+- uses: beplus/setup-beplus/change-files@v2
+  with:
+    base: origin/dev
+```
+
 ### [`effort-prerelease`](./effort-prerelease/action.yml)
 An effort branch's prerelease versions (AR-D14): every package its change files
 release gets `x.y.(z+1)-<slug>.<n>`, written into its `package.json` in the
