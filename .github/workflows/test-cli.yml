@@ -49,7 +49,7 @@ jobs:
     name: be comes from a pinned commit, checked by its sha256
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: test/cli/be-pin.sh
 
   pin:
@@ -84,7 +84,7 @@ jobs:
             expect: failure
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # A package directory with no manifest of its own: `be auto` must walk up
       # to test/cli/pinned, the way it does from packages/apps/* in an estate.
@@ -163,7 +163,7 @@ jobs:
             expect: installed
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
