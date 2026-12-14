@@ -503,14 +503,24 @@ jobs:
           exit "$failed"
 
       # Not [skip ci]: see the note above the job.
+      # A type-none change file leaves rush version with nothing to write. A clean tree is
+      # success and is not a release: the tag, push, and publish steps stay skipped, the same
+      # as when there was nothing to publish. A tree that did move is still committed.
       - name: Commit version changes
+        id: version-commit
         if: steps.rush-change.outputs.has-changes == 'true'
         run: |
           git add .
-          git commit -m "chore: publish packages"
+          if git diff --cached --quiet; then
+            echo "committed=false" >> "$GITHUB_OUTPUT"
+            echo "No version change to commit."
+          else
+            git commit -m "chore: publish packages"
+            echo "committed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Create git tags from CHANGELOGs
-        if: steps.rush-change.outputs.has-changes == 'true'
+        if: steps.rush-change.outputs.has-changes == 'true' && steps.version-commit.outputs.committed == 'true'
         run: |
           # Find CHANGELOG.json files that were modified by rush version
           git diff HEAD~1 --name-only | grep "CHANGELOG.json$" | while read changelog; do
@@ -528,7 +538,7 @@ jobs:
       # rejects the push. Then nothing has been published and no tag is left behind, and the change
       # files are still on dev, for the run that merge started, which builds on top of it.
       - name: Push version changes
-        if: steps.rush-change.outputs.has-changes == 'true'
+        if: steps.rush-change.outputs.has-changes == 'true' && steps.version-commit.outputs.committed == 'true'
         run: |
           if ! git push --atomic --follow-tags origin dev; then
             echo "::error::dev moved while this run built its release, so nothing was pushed or published. The run for the newer commit releases these changes too; if that commit did not start one, run this workflow again."
@@ -538,7 +548,7 @@ jobs:
       # GitHub Packages before CodeArtifact, per package: a version a CodeArtifact has is always in
       # GitHub Packages, where stage and prod fetch it from.
       - name: Publish to GitHub Packages, then CodeArtifact
-        if: steps.release.outputs.publish == 'true'
+        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -576,7 +586,7 @@ jobs:
       # One per tag the version commit created, with its tarball. prod's promotion makes them full
       # releases.
       - name: Create GitHub pre-releases with artifacts
-        if: steps.release.outputs.publish == 'true'
+        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -596,7 +606,7 @@ jobs:
           done
 
       - name: Create release notes
-        if: steps.release.outputs.publish == 'true'
+        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false'
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
