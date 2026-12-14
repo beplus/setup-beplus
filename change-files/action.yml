@@ -1,0 +1,23 @@
+name: "beplus change-file types"
+description: >-
+  Refuses a Rush change file of type "none" for a package whose shipped files the pull request
+  changes. Rush holds a "none" change until a real bump, so it would merge, release nothing, and
+  leave dev's Publish failing on an empty version commit. "none" stays right for docs, tests, a
+  README, devDependencies and scripts. See none-for-shipped.mjs.
+
+inputs:
+  base:
+    description: >-
+      The ref the pull request's changes are measured from, from where it left it (merge base),
+      e.g. origin/dev. Needs a checkout with history (fetch-depth 0).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: No "none" change file for a change that ships
+      shell: bash
+      env:
+        SCRIPT: ${{ github.action_path }}/none-for-shipped.mjs
+        BASE: ${{ inputs.base }}
+      run: node "$SCRIPT" "$BASE"
