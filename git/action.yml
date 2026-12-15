@@ -41,5 +41,17 @@ runs:
         # asks a credential helper — so without this the push goes out as github-actions[bot], which
         # the org rulesets do not let through. The release App is the only CI identity they bypass.
         git config --local --unset-all "http.https://github.com/.extraheader" || true
+        # actions/checkout v6+ keeps that header in a file of its own, $RUNNER_TEMP/git-credentials-<uuid>.config,
+        # which .git/config includes through includeIf entries (one per git dir it may be read from).
+        # Drop those too, or the push still goes out as github-actions[bot].
+        git config --local --get-regexp '^include(if\..*)?\.path$' | while read -r key value; do
+          case "$value" in
+            */git-credentials-*.config) git config --local --unset-all "$key" ;;
+          esac
+        done || true
+        if header=$(git config --show-origin --get-all "http.https://github.com/.extraheader"); then
+          echo "::error::A GITHUB_TOKEN header is still in git's config, so a push would go out as github-actions[bot]: $(echo "$header" | cut -f1)"
+          exit 1
+        fi
         git config --global credential.helper store
         echo "https://x-access-token:${GITHUB_APP_TOKEN}@github.com" > ~/.git-credentials
