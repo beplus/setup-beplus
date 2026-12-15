@@ -157,7 +157,7 @@ for every dependency, a request apiece: about a minute in a large app).
 ### Minimal usage — the version the repository pins
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
 - uses: beplus/setup-beplus/cli@v2
 ```
@@ -204,7 +204,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - uses: actions/setup-node@v6
         with:
