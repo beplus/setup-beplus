@@ -115,7 +115,7 @@ on:
           The PR gate (pr-gate/, PR-GATE.md): a draft checks nothing, only the top PR
           of a stack checks (its tree holds every PR below it), and only when the
           stack changes a file under `package` or one of `gate-paths` (the
-          workflows, rush.json, beplus.estate.json and Rush's config always count).
+          workflows, rush.json, beplus.json, beplus.estate.json and Rush's config always count).
           Off: every run the caller's triggers start runs. Turn it on together with,
           in the caller: `types: [opened, synchronize, reopened, ready_for_review]` on
           `pull_request`, NO `paths:` filter there, and `pull-requests: read`.

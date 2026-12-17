@@ -67,6 +67,7 @@ inputs:
       .github/actions/*
       rush.json
       package.json
+      beplus.json
       beplus.estate.json
       common/config/rush/*.json
       common/config/rush/.npmrc*
