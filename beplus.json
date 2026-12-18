@@ -1,0 +1,19 @@
+{
+  "$schema": "https://cli.beplus.io/schemas/beplus.json",
+  "layer": "tooling",
+  "charter": {
+    "summary": "The GitHub Actions every beplus repository's CI is made of: composite actions that set up the beplus CLI, and reusable workflows for each shape of check, release and deploy.",
+    "answers": [
+      "Which beplus CLI version does a CI run install, and is that `be` the one this repository trusts?",
+      "Which checks does a pull request run, and which does a stack's lower PR skip (the PR gate)?",
+      "How does a library, an app or an estate check, version, publish and deploy from CI?"
+    ],
+    "leavesTo": [
+      { "repository": "beplus/cli_v2", "for": "what each step runs: the CLI's commands, never a copied script" },
+      { "repository": "beplus/be", "for": "installing the CLI version a repository pins" },
+      { "repository": "*", "for": "its own caller workflows, which a person pushes" }
+    ],
+    "growsFrom": "Each estate's copied CI workflows (I-34, the freeze rule)"
+  },
+  "exceptions": []
+}
