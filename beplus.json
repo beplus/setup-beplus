@@ -1,4 +1,5 @@
 {
+  "$schema": "https://cli.beplus.io/schemas/beplus.json",
   "layer": "tooling",
   "charter": {
     "summary": "The GitHub Actions every beplus repository's CI is made of: composite actions that set up the beplus CLI, and reusable workflows for each shape of check, release and deploy.",
