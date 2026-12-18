@@ -29,7 +29,7 @@
 #   name: infra diff
 #   on:
 #     pull_request:
-#       paths: ["packages/aws/**", "beplus.estate.json", ".github/workflows/infra-diff.yml", …]
+#       paths: ["packages/aws/**", "beplus.json", "beplus.estate.json", ".github/workflows/infra-diff.yml", …]
 #   permissions:
 #     id-token: write
 #     contents: read
@@ -142,19 +142,24 @@ jobs:
         id: estate
         run: |
           set -euo pipefail
-          manifest=beplus.estate.json
+          # beplus.json › infra once the estate moved there (beplus Ecosystem P0-D4), the CLI's
+          # order: then beplus.estate.json, then the legacy packages.json.
+          manifest=beplus.estate.json; estate=
+          if [ -f beplus.json ] && jq -e 'type == "object" and has("infra")' beplus.json > /dev/null 2>&1; then
+            manifest=beplus.json; estate=.infra
+          fi
           [ -f "$manifest" ] || manifest=.github/actions/cdk-package/packages.json
 
           # ⚠️ NOT us-east-1 EVERYWHERE: Mountaineer runs in eu-central-1, and
           # a wrong region addresses an account with nothing in it.
-          region="$(jq -r '.defaultRegion // "us-east-1"' "$manifest")"
+          region="$(jq -r "$estate.defaultRegion // \"us-east-1\"" "$manifest")"
           if ! [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]; then
             echo "::error file=$manifest::defaultRegion \"$region\" is not an AWS region."
             exit 1
           fi
 
           # be, mountaineer, mrkit — the markers the three copies used.
-          product="$(jq -r '.naming.product // empty' "$manifest")"
+          product="$(jq -r "$estate.naming.product // empty" "$manifest")"
           marker="$(printf '%s' "${product:-${GITHUB_REPOSITORY#*/}}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._-' '-')"
 
           echo "region=$region" >> "$GITHUB_OUTPUT"

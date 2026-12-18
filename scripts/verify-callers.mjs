@@ -199,12 +199,12 @@ const DERIVED = [
     original: (e) => `${e.owner}-${e.name}`,
   },
   {
-    what: 'region default: beplus.estate.json defaultRegion',
+    what: 'region default: the manifest\'s defaultRegion (beplus.json › infra, or beplus.estate.json)',
     shared: '${{ vars.AWS_REGION || needs.plan.outputs.region }}',
     original: (e) => `\${{ vars.AWS_REGION || '${e.region}' }}`,
   },
   {
-    what: 'comment marker: beplus.estate.json naming.product, lower-cased',
+    what: 'comment marker: the manifest\'s naming.product, lower-cased',
     shared: '<!-- ${process.env.MARKER}-infra-diff:',
     original: (e) => `<!-- ${e.marker}-infra-diff:`,
   },
@@ -296,8 +296,28 @@ const repositoryOf = (dir) => {
   return `${match[1]}/${match[2]}`;
 };
 
+/**
+ * beplus.json once it holds the estate under `infra` (beplus Ecosystem P0-D4), in the shape
+ * beplus.estate.json had: the estate's fields at the root beside the sections. Undefined otherwise.
+ */
+const estateOfBeplusJson = (text) => {
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (json === null || typeof json !== 'object' || Array.isArray(json) || !('infra' in json)) return undefined;
+  const { infra, ...sections } = json;
+  return { ...sections, ...infra };
+};
+
 /** The manifest the shared workflow will read: the same file, in the same order, as its step. */
 const manifestOf = (dir, ref) => {
+  try {
+    const estate = estateOfBeplusJson(ref ? git(dir, 'show', `${ref}:beplus.json`) : readFileSync(join(dir, 'beplus.json'), 'utf8'));
+    if (estate) return { path: 'beplus.json', json: estate };
+  } catch { /* no beplus.json: the next */ }
   for (const path of ['beplus.estate.json', join('.github', 'actions', 'cdk-package', 'packages.json')]) {
     try {
       return { path, json: JSON.parse(ref ? git(dir, 'show', `${ref}:${path}`) : readFileSync(join(dir, path), 'utf8')) };
@@ -879,11 +899,16 @@ const databaseWorkflows = (argv) => {
     const repository = entry.repository ?? repositoryOf(entry.dir);
     // Callers not committed yet run against the tree their originals came from.
     const treeRef = entry.callers ? ref : undefined;
-    const manifestText = entry.manifest ? readFileSync(entry.manifest, 'utf8') : readAt(entry.dir, treeRef, 'beplus.estate.json');
+    // beplus.json › infra first (P0-D4), handed to the plan step in the shape beplus.estate.json had.
+    const beplusJson = entry.manifest ? undefined : readAt(entry.dir, treeRef, 'beplus.json');
+    const fromBeplusJson = beplusJson === undefined ? undefined : estateOfBeplusJson(beplusJson);
+    const manifestText = entry.manifest
+      ? readFileSync(entry.manifest, 'utf8')
+      : fromBeplusJson ? `${JSON.stringify(fromBeplusJson, null, 2)}\n` : readAt(entry.dir, treeRef, 'beplus.estate.json');
     console.log();
     console.log(`${repository}`);
     if (manifestText === undefined) {
-      console.log(`  ✗ no beplus.estate.json${treeRef ? ` at ${treeRef}` : ''}`);
+      console.log(`  ✗ no beplus.json with infra, and no beplus.estate.json${treeRef ? ` at ${treeRef}` : ''}`);
       problemsTotal += 1;
       continue;
     }
@@ -892,7 +917,7 @@ const databaseWorkflows = (argv) => {
     const packageDir = manifest.database?.package ?? 'packages/modules/database';
     const packageJson = readAt(entry.dir, treeRef, `${packageDir}/package.json`);
     const files = { 'beplus.estate.json': manifestText, ...(packageJson === undefined ? {} : { [`${packageDir}/package.json`]: packageJson }) };
-    console.log(`  manifest ${entry.manifest ?? `beplus.estate.json${treeRef ? ` at ${treeRef}` : ''}`}; copies at ${ref}`);
+    console.log(`  manifest ${entry.manifest ?? `${fromBeplusJson ? 'beplus.json › infra' : 'beplus.estate.json'}${treeRef ? ` at ${treeRef}` : ''}`}; copies at ${ref}`);
 
     for (const name of DB_WORKFLOWS) {
       const decl = DB[name];

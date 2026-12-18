@@ -273,13 +273,18 @@ jobs:
           database=""
           if [ "$INPUT_POSTGRES" = true ]; then
             # be_test, mrkit_test, mcl_test — the names db-migrations-pr.yml gives it.
+            # beplus.json › infra once the estate moved there (beplus Ecosystem P0-D4), else beplus.estate.json.
             prefix=""
-            if [ -f beplus.estate.json ]; then
-              prefix="$(jq -r '.naming.prefix // empty' beplus.estate.json)"
+            manifest=beplus.estate.json; estate=
+            if [ -f beplus.json ] && jq -e 'type == "object" and has("infra")' beplus.json > /dev/null 2>&1; then
+              manifest=beplus.json; estate=.infra
+            fi
+            if [ -f "$manifest" ]; then
+              prefix="$(jq -r "$estate.naming.prefix // empty" "$manifest")"
             fi
             database="$(printf '%s' "${prefix:-${GITHUB_REPOSITORY#*/}}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_' '_')_test"
             if ! [[ "$database" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
-              echo "::error file=beplus.estate.json::naming.prefix gives the test database \"$database\", which is not a Postgres identifier."
+              echo "::error file=$manifest::naming.prefix gives the test database \"$database\", which is not a Postgres identifier."
               exit 1
             fi
           fi

@@ -143,9 +143,16 @@ jobs:
           INPUT_PROJECT: ${{ inputs.project }}
         run: |
           set -euo pipefail
-          manifest=beplus.estate.json
+          # The manifest: beplus.json once it holds the estate under `infra` (beplus Ecosystem
+          # P0-D4), else beplus.estate.json. Sections (`database`, `cli`, …) sit at the root of
+          # either; the estate's own fields under `infra` in beplus.json, at the root of the other.
+          if [ -f beplus.json ] && jq -e 'type == "object" and has("infra")' beplus.json > /dev/null 2>&1; then
+            manifest=beplus.json; estate=.infra
+          else
+            manifest=beplus.estate.json; estate=
+          fi
           if [ ! -f "$manifest" ]; then
-            echo "::error::No beplus.estate.json at the repository root: its \`database\` section says which package the checks run over."
+            echo "::error::No beplus.json (with \`infra\`) or beplus.estate.json at the repository root: its \`database\` section says which package the checks run over."
             exit 1
           fi
 
@@ -171,7 +178,7 @@ jobs:
           fi
 
           # mrkit_test, mcl_test, be_test — the names the copies gave it.
-          prefix="$(jq -r '.naming.prefix // empty' "$manifest")"
+          prefix="$(jq -r "$estate.naming.prefix // empty" "$manifest")"
           database="$(printf '%s' "${prefix:-${GITHUB_REPOSITORY#*/}}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_' '_')_test"
           if ! [[ "$database" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
             echo "::error file=$manifest::naming.prefix gives the test database \"$database\", which is not a Postgres identifier."
@@ -195,6 +202,7 @@ jobs:
           node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
           projects: ${{ inputs.gate-paths == '' && steps.database.outputs.project || '' }}
           paths: |
+            beplus.json
             beplus.estate.json
             ${{ inputs.gate-paths }}
 
@@ -347,9 +355,14 @@ jobs:
         run: |
           set -euo pipefail
           # The schema file `beplus db` compares: database.schemaFile, relative to the package.
-          schema_file="$(jq -r '.database.schemaFile // "drizzle/schema.sql"' "$GITHUB_WORKSPACE/beplus.estate.json")"
+          # beplus.json once it holds the estate (P0-D4), else beplus.estate.json: the section sits at the root of either.
+          manifest="$GITHUB_WORKSPACE/beplus.estate.json"
+          if jq -e 'type == "object" and has("infra")' "$GITHUB_WORKSPACE/beplus.json" > /dev/null 2>&1; then
+            manifest="$GITHUB_WORKSPACE/beplus.json"
+          fi
+          schema_file="$(jq -r '.database.schemaFile // "drizzle/schema.sql"' "$manifest")"
           if [[ "$schema_file" == /* ]] || [[ "/$schema_file/" == */../* ]]; then
-            echo "::warning file=beplus.estate.json::database.schemaFile \"$schema_file\" is not a path inside the database package: no snapshot uploaded."
+            echo "::warning file=${manifest#"$GITHUB_WORKSPACE"/}::database.schemaFile \"$schema_file\" is not a path inside the database package: no snapshot uploaded."
             exit 0
           fi
           snapshot="$(dirname "$schema_file")/schema.snapshot.json"
@@ -436,7 +449,11 @@ jobs:
           fi
 
           # What `beplus db` passes: the section's migrator and schema file.
+          # beplus.json once it holds the estate (P0-D4), else beplus.estate.json: the section sits at the root of either.
           manifest="$GITHUB_WORKSPACE/beplus.estate.json"
+          if jq -e 'type == "object" and has("infra")' "$GITHUB_WORKSPACE/beplus.json" > /dev/null 2>&1; then
+            manifest="$GITHUB_WORKSPACE/beplus.json"
+          fi
           migrator="$(jq -r '.database.migrator // empty' "$manifest")"
           migrator="${migrator:-$(jq -r '.name' package.json)/migrate}"
           schema_file="$(jq -r '.database.schemaFile // "drizzle/schema.sql"' "$manifest")"

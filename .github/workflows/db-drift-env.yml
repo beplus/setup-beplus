@@ -140,9 +140,16 @@ jobs:
           INPUT_ENVIRONMENTS: ${{ inputs.environments }}
         run: |
           set -euo pipefail
-          manifest=beplus.estate.json
+          # The manifest: beplus.json once it holds the estate under `infra` (beplus Ecosystem
+          # P0-D4), else beplus.estate.json. Sections (`database`, `cli`, …) sit at the root of
+          # either; the estate's own fields under `infra` in beplus.json, at the root of the other.
+          if [ -f beplus.json ] && jq -e 'type == "object" and has("infra")' beplus.json > /dev/null 2>&1; then
+            manifest=beplus.json; estate=.infra
+          else
+            manifest=beplus.estate.json; estate=
+          fi
           if [ ! -f "$manifest" ]; then
-            echo "::error::No beplus.estate.json at the repository root: its \`database\` section says which package the comparison runs in."
+            echo "::error::No beplus.json (with \`infra\`) or beplus.estate.json at the repository root: its \`database\` section says which package the comparison runs in."
             exit 1
           fi
 
@@ -171,7 +178,7 @@ jobs:
             list="$(printf '%s' "$INPUT_ENVIRONMENTS" | tr ',' ' ')"
             source="::error::the \`environments\` input:"
           else
-            list="$(jq -r '(.environments // []) | map(tostring) | join(" ")' "$manifest")"
+            list="$(jq -r "($estate.environments // []) | map(tostring) | join(\" \")" "$manifest")"
             source="::error file=$manifest::environments:"
           fi
           environments=""
@@ -188,7 +195,7 @@ jobs:
             environments="${environments:+$environments }$env"
           done
           if [ -z "$environments" ]; then
-            echo "::error file=$manifest::No environment to compare: pass \`environments\`, or list them in beplus.estate.json → environments."
+            echo "::error file=$manifest::No environment to compare: pass \`environments\`, or list them in the manifest's environments (beplus.json → infra.environments)."
             exit 1
           fi
 
