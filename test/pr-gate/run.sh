@@ -17,7 +17,8 @@ always="$(yq '.inputs.always.default' "$action")"
 
 # A fake gh: `pulls?base=<b>` answers the PRs based on <b>, `pulls?head=<owner>:<h>` the PR
 # whose head is <h>, from $work/prs (number base head repo [draft] per line; draft defaults to
-# false). FAIL_GH makes it fail.
+# false). FAIL_GH makes it fail; FAIL_HEAD=<h> fails every lookup of <h>, and with
+# FAIL_ONCE=<file> only the first.
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" << 'EOF'
 #!/usr/bin/env bash
@@ -30,6 +31,10 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
+if [[ -n "${FAIL_HEAD:-}" && "$head" == "$FAIL_HEAD" ]] && { [[ -z "${FAIL_ONCE:-}" ]] || [[ ! -e "$FAIL_ONCE" ]]; }; then
+  [[ -z "${FAIL_ONCE:-}" ]] || touch "$FAIL_ONCE"
+  echo "HTTP 502: Bad Gateway" >&2; exit 1
+fi
 json="["
 sep=""
 while read -r n b h r d; do
@@ -120,6 +125,41 @@ expect "a push runs" run true "$out"
 FAIL_GH=1 GITHUB_OUTPUT="$out" EVENT=pull_request REPO=o/r OWNER=o DRAFT=false NUMBER=1 HEAD_REF=a \
   HEAD_REPO=o/r BASE_REF=dev STACK=top-only bash "$work/stack.sh" > /dev/null 2>&1
 expect "GitHub refusing the list fails open" decided false "$out"
+
+expect "…and takes the PR's base as the root" root dev "$out"
+
+# The walk down to the root (PG-D4). A stack of PRs, one per line: dev <- t1 <- t2 … <- t<n>.
+tower() { local i; echo "101 dev t1 o/r"; for ((i = 2; i <= $1; i++)); do echo "$((100 + i)) t$((i - 1)) t$i o/r"; done; }
+refuses() { # <case> <head> <base> <wanted substring of the error>
+  local log status
+  : > "$out"
+  log="$(GITHUB_OUTPUT="$out" EVENT=pull_request REPO=o/r OWNER=o DRAFT=false NUMBER=9 HEAD_REF="$2" RETRY_SECONDS=0 \
+    HEAD_REPO=o/r BASE_REF="$3" STACK=top-only bash "$work/stack.sh" 2>&1)"
+  status=$?
+  if [[ $status -ne 0 && "$log" == *"::error"*"$4"* && -z "$(sed -n '/^root=/p' "$out")" ]]; then
+    echo "✓ $1 (exit $status, no root, \"$4\")"
+  else
+    echo "✗ $1: exit $status, root \"$(sed -n 's/^root=//p' "$out")\", log: $log"; failures=$((failures + 1))
+  fi
+}
+
+tower 22 > "$PRS"
+stack "the top of 22 PRs finds dev (beplus/worker#28)" false t22 t21 false dev
+tower 101 > "$PRS"
+stack "the top of a stack at the limit finds dev" false t101 t100 false dev
+tower 102 > "$PRS"
+refuses "a stack past the limit is refused" t102 t101 "more than 100 PRs are below it"
+
+tower 5 > "$PRS"
+FAIL_HEAD=t2 refuses "a lookup failing part way is refused" t5 t4 "GitHub did not answer for the PR below t2 (HTTP 502"
+FAIL_HEAD=t4 refuses "the first lookup failing is refused too" t5 t4 "GitHub did not answer for the PR below t4 (HTTP 502"
+export FAIL_HEAD=t2 FAIL_ONCE="$work/failed-once" RETRY_SECONDS=0
+stack "a lookup failing once is asked again" false t5 t4 false dev
+[[ -e "$FAIL_ONCE" ]] || { echo "✗ …the lookup never failed"; failures=$((failures + 1)); }
+unset FAIL_HEAD FAIL_ONCE RETRY_SECONDS
+
+printf '%s\n' "1 k3 k1 o/r" "2 k1 k2 o/r" "3 k2 k3 o/r" "4 k3 top o/r" > "$PRS"
+refuses "bases in a circle are refused" top k3 "go round in a circle"
 
 # Decide: a repository whose dev has one commit, and a stack two commits ahead of it.
 repo="$work/repo"

@@ -32,7 +32,8 @@ description: >-
 #      `next` (libraries still on next.N) is never an effort's.
 #
 # It fails open: if GitHub cannot be asked (no `pull-requests: read`), or Rush cannot
-# answer, the checks run, with a warning saying why.
+# answer, the checks run, with a warning saying why. One answer it never guesses: a stack
+# whose root it may look for and cannot reach fails the step, saying so.
 #
 # A job skipped by `if:` reports "skipped", which a required check accepts; a workflow a
 # `paths:` filter left out reports nothing. So filter here, never with `on.*.paths`.
@@ -144,13 +145,16 @@ runs:
           echo "::error::the \`stack\` input: \"$STACK\" is not top-only or every."; exit 1 ;;
         esac
 
+        # How many PRs the walks below follow, up and down: far above any real stack, only a stop.
+        max=100
+
         # Only a READY PR above covers this one: a draft runs nothing, so a draft above covers
         # nothing. Walk up past drafts: a ready PR above a draft above this one is the stack's
         # top and covers it. Drafts alone above: this PR runs its own checks.
         # A fork's branch is never another PR's base here.
         if [[ "$STACK" == top-only && "$HEAD_REPO" == "$REPO" ]]; then
           level=("$HEAD_REF") seen=" $HEAD_REF " ready="" drafts="" failed="" depth=0
-          while [[ ${#level[@]} -gt 0 && $depth -lt 20 ]]; do
+          while [[ ${#level[@]} -gt 0 && $depth -lt $max ]]; do
             depth=$((depth + 1)) next=() these=""
             for ref in "${level[@]}"; do
               if ! prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$ref" -f per_page=20 \
@@ -189,12 +193,40 @@ runs:
           fi
         fi
 
-        # The stack's root: follow each base down while an open PR has it as its head.
-        root="$BASE_REF"
-        for _ in $(seq 1 20); do
-          below="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$root" -f per_page=1 --jq '.[0].base.ref // empty' 2>/dev/null)" || break
+        # The stack's root: follow each base down while an open PR has it as its head. The root is
+        # the callers' environment (library-ci, app-ci), so a branch part way down is never handed
+        # on as the root: a job in an environment that does not exist runs with no secrets, and
+        # fails far from the cause (beplus/worker#28, 21 PRs above dev under the old limit of 20).
+        # Only a refused permission on the first lookup is PG-D6: the PR's own base stands then.
+        root="$BASE_REF" walked=" $BASE_REF " steps=0
+        while :; do
+          below="" asked="" refused=""
+          for try in 1 2 3; do
+            if below="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$root" -f per_page=1 --jq '.[0].base.ref // empty' 2>/tmp/pr-gate.err)"; then
+              asked=1; break
+            fi
+            if grep -q 'Resource not accessible' /tmp/pr-gate.err; then refused=1; break; fi
+            [[ "$try" -lt 3 ]] || break
+            sleep "$((try * ${RETRY_SECONDS:-2}))"
+          done
+          if [[ -n "$refused" && "$steps" -eq 0 ]]; then
+            echo "::warning title=PR gate::Could not look up the PR below #$NUMBER ($(head -c 200 /tmp/pr-gate.err)); $root is taken as its stack's root. Give the workflow \`pull-requests: read\`."
+            break
+          elif [[ -z "$asked" ]]; then
+            echo "::error title=PR gate::Could not find the root of #$NUMBER's stack: GitHub did not answer for the PR below $root ($(head -c 200 /tmp/pr-gate.err)). Run the checks again."
+            exit 1
+          fi
           [[ -n "$below" && "$below" != "$root" ]] || break
-          root="$below"
+          if [[ "$walked" == *" $below "* ]]; then
+            echo "::error title=PR gate::#$NUMBER's stack has no root: its PRs' bases go round in a circle at $below. Point its bottom PR at the branch the stack merges into."
+            exit 1
+          fi
+          steps=$((steps + 1))
+          if [[ "$steps" -gt "$max" ]]; then
+            echo "::error title=PR gate::Could not find the root of #$NUMBER's stack: more than $max PRs are below it. Merge the bottom of the stack first, or split it."
+            exit 1
+          fi
+          root="$below" walked+="$below "
         done
         out root "$root"
         out decided false
