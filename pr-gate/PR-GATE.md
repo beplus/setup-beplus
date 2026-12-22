@@ -64,13 +64,20 @@ top never did.
   root branch (`dev`, `main`, `_versions/…`): the gate follows each PR's base down
   while an open PR has that branch as its head. Never from the PR's own base,
   which for the top of a stack is the PR below it.
+  - **The root is found, or the gate fails.** Callers run their jobs in the root's
+    environment, and one that does not exist has no secrets: beplus/worker#28, 21 steps
+    above `dev`, got the branch 20 steps down as its root, ran without the npm token, and
+    failed on package checksums. So the gate follows up to 100 PRs down, asks again when a
+    lookup fails, and otherwise stops with an error that says why. Only a caller without
+    `pull-requests: read` gets the PR's own base as the root (PG-D6).
 - **PG-D5: Files every build reads run everything** (`always`): workflows,
   `rush.json`, the root `package.json`, `beplus.estate.json`, Rush's config JSON
   and `.npmrc`, and `common/scripts/`. The lockfile is not among them, because
   Rush attributes it per project.
 - **PG-D6: It fails open.** If GitHub cannot be asked (the caller did not grant
   `pull-requests: read`), or Rush cannot answer, the checks run, with a warning
-  saying why. The gate never stops a check it could not reason about.
+  saying why. The gate never stops a check it could not reason about. The exception is
+  a stack whose root it may look for and cannot reach (PG-D4).
 - **PG-D7: Skipped inside the workflow, never by `on.*.paths`.** A job skipped by
   `if:` reports "skipped", which a required check accepts. A workflow a `paths:`
   filter left out reports nothing, and a required check waits forever. A
