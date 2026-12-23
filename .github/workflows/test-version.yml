@@ -1,0 +1,29 @@
+# A repository's next version from its change files (version/), on throwaway Rush repositories with the real Rush
+# every beplus repository pins: each shape, each type, the graduation of a prerelease line, and what is refused.
+# See test/version/run.sh.
+name: Test version
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - version/**
+      - test/version/**
+      - .github/workflows/test-version.yml
+  push:
+    branches: [main]
+    paths:
+      - version/**
+      - test/version/**
+      - .github/workflows/test-version.yml
+
+permissions:
+  contents: read
+
+jobs:
+  cases:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: test/version/run.sh

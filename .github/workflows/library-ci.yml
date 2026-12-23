@@ -33,8 +33,9 @@ on:
         default: ""
       versioning-checks:
         description: >-
-          Run the versioning dry-run, the version-policy consistency check and the
-          versioning PR comment. `beplus/ai`, `beplus/data` and `beplus/analytics`
+          In a repository not in the target shape yet: run the versioning dry-run, the
+          version-policy consistency check and the versioning PR comment. In the target shape (one
+          lockstep policy, no nextBump) the dry run and the release's preview always run. `beplus/ai`, `beplus/data` and `beplus/analytics`
           had these; the other ten did not.
         required: false
         type: boolean
@@ -239,12 +240,30 @@ jobs:
           echo "Checking for change files..."
           node ./common/scripts/install-run-rush.js change --verify --target-branch origin/dev
 
-      # From the stack's root (the gate's), as the package-changes step above.
-      - name: No "none" change file for a change that ships
+      # From the stack's root (the gate's), as the package-changes step above. In the target shape this also holds
+      # each change file to the rule: a contract change names its contract and its upgrade note.
+      - name: The change files keep the rule
         if: inputs.none-check && github.event_name == 'pull_request'
         uses: beplus/setup-beplus/change-files@v2
         with:
           base: origin/${{ needs.gate.outputs.root || github.base_ref }}
+          title: ${{ github.event.pull_request.title }}
+
+      # What merging this releases, from the change files on dev and in the pull request.
+      - name: The release the change files make
+        id: version
+        if: github.event_name == 'pull_request'
+        uses: beplus/setup-beplus/version@v2
+
+      - name: Preview its notes
+        id: preview
+        if: steps.version.outputs.releases == 'true'
+        uses: beplus/setup-beplus/change@v2
+        with:
+          command: preview
+          from: ${{ steps.version.outputs.from }}
+          to: ${{ steps.version.outputs.to }}
+          type: ${{ steps.version.outputs.type }}
 
       - name: Build packages
         run: node ./common/scripts/install-run-rush.js rebuild --verbose
@@ -308,8 +327,21 @@ jobs:
             done
           done <<< "$BE_PACKAGES"
 
+      # The target shape: make the release here, as Publish will, then put the tree back.
+      - name: Dry run of the release
+        if: steps.version.outputs.releases == 'true'
+        uses: beplus/setup-beplus/version@v2
+        with:
+          mode: apply
+
+      - name: Put the tree back
+        if: always() && steps.version.outputs.releases == 'true'
+        run: |
+          git checkout -- .
+          git clean -fdq common packages
+
       - name: Versioning dry run check
-        if: inputs.versioning-checks && (github.event_name == 'pull_request' && steps.package-changes.outputs.has-changes == 'true')
+        if: inputs.versioning-checks && steps.version.outputs.shape == 'legacy' && (github.event_name == 'pull_request' && steps.package-changes.outputs.has-changes == 'true')
         run: |
           echo "🔍 Performing versioning dry run check..."
 
@@ -384,6 +416,13 @@ jobs:
       - name: Comment PR with build info
         if: github.event_name == 'pull_request'
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          SHAPE: ${{ steps.version.outputs.shape }}
+          RELEASES: ${{ steps.version.outputs.releases }}
+          FROM: ${{ steps.version.outputs.from }}
+          TO: ${{ steps.version.outputs.to }}
+          TYPE: ${{ steps.version.outputs.type }}
+          NOTES: ${{ steps.preview.outputs.notes }}
         with:
           script: |
             const fs = require('fs');
@@ -405,12 +444,23 @@ jobs:
               packageSizesMarkdown += `- **${packageName}**: \`${size}\`\n`;
             });
 
+            // What merging this releases (the target shape); nothing for a repository not there yet.
+            const { SHAPE, RELEASES, FROM, TO, TYPE, NOTES } = process.env;
+            let release = '';
+            if (RELEASES === 'true') {
+              const notes = fs.readFileSync(NOTES, 'utf8').slice(0, 50000);
+              release = `### Merging this releases ${TO}\n\nFrom ${FROM}, a ${TYPE}, for every package of this repository:\n\n${notes.replace(/^### /gm, '#### ')}\n`;
+            } else if (SHAPE === 'target') {
+              release = '### Merging this releases nothing\n\nNo change file asks for a release.\n';
+            }
+
             const comment = `## 🚀 Build Summary
 
             ✅ Build completed successfully!
 
             ### Package Sizes
             ${packageSizesMarkdown}
+            ${release}
             ---
 
             Ready for review and merge!`;
@@ -423,7 +473,7 @@ jobs:
             });
 
       - name: Comment PR with versioning info
-        if: inputs.versioning-checks && (github.event_name == 'pull_request' && steps.package-changes.outputs.has-changes == 'true')
+        if: inputs.versioning-checks && steps.version.outputs.shape == 'legacy' && (github.event_name == 'pull_request' && steps.package-changes.outputs.has-changes == 'true')
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
