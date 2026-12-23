@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The PR gate's scripts (pr-gate/action.yml: `stack`, `decide`; `pins` in pins.sh), run against a fake `gh`
-# and a throwaway git repository. Needs bash ≥ 4, git and yq. Rush's impact is not run here
+# The PR gate's scripts (pr-gate/action.yml: `stack`, `decide`; `pins` in pins.sh, `fetch` in private.sh), run
+# against a fake `gh` and a throwaway git repository. Needs bash ≥ 4, git, node and yq. Rush's impact is not run here
 # (it needs a Rush repository); the paths, `always` and the fail-open answers are.
 #
 #   test/pr-gate/run.sh
@@ -171,12 +171,10 @@ mkdir -p "$repo/packages/apps/desktop" "$repo/.github/workflows"
 echo a > "$repo/packages/apps/desktop/main.ts"
 git -C "$repo" add -A && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m desktop
 head_sha="$(git -C "$repo" rev-parse HEAD)"
-# `git fetch origin` in decide: point origin at the repository itself.
-git -C "$repo" remote add origin "$repo"
 
 decide() { # <case> <projects> <paths> <want run>
   : > "$out"
-  (cd "$repo" && GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=false ROOT=dev NUMBER=9 \
+  (cd "$repo" && GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=false FETCHED="${FETCHED-true}" ROOT=dev NUMBER=9 \
     HEAD_SHA="$head_sha" PROJECTS="$2" PATHS="$3" ALWAYS="$always" bash "$work/decide.sh" > /dev/null 2>&1)
   expect "$1" run "$4" "$out"
 }
@@ -189,6 +187,7 @@ expect "a PR with only drafts above runs" run true "$out"
 has "…and says why" reason "Only drafts are above #6 (#7)" "$out"
 decide "a path the stack changes runs" "" "packages/apps/desktop/*" true
 decide "a path the stack does not change skips" "" "packages/apps/console/*" false
+FETCHED="" decide "a root that could not be fetched fails open" "" "packages/apps/console/*" true
 decide "projects with no rush.json fail open" "@x/console" "" true
 
 echo b > "$repo/.github/workflows/ci.yml"
@@ -203,6 +202,10 @@ expect "an answer the stack step gave stands" run false "$out"
 # The prerelease-pin check (AR-D14) has its own cases.
 echo
 "$here/pins.sh" || failures=$((failures + 1))
+
+# The gate in a private repository: the fetch of the root, with the job's token.
+echo
+"$here/private.sh" || failures=$((failures + 1))
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures case(s) failed."
