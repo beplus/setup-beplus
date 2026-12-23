@@ -60,6 +60,15 @@ top never did.
   between workspace projects and the lockfile, project by project: a lockfile
   change marks only the projects whose dependencies moved. With `paths`, a
   changed file matching one of the globs decides. Either one is enough.
+  A moved file counts at both its paths.
+  - **In a private repository** the gate fetches the root branch with the job's own
+    token, so the job needs `contents: read`. That one step has the token, in its
+    environment. The checkout keeps no credentials, because the step that decides runs
+    the pull request's own code (Rush's `install-run`, its plugins). The clone is
+    partial, so the same step brings the files the stack changes as they were on the
+    root (Rush reads the lockfile there), and nothing after it asks GitHub. In v2.33.1
+    and before, the fetch had no credentials: every check ran on every PR of a private
+    repository, with the warning "Could not fetch dev; the checks run."
 - **PG-D4: The diff is the whole stack's.** It runs from where the stack left its
   root branch (`dev`, `main`, `_versions/…`): the gate follows each PR's base down
   while an open PR has that branch as its head. Never from the PR's own base,
@@ -75,8 +84,8 @@ top never did.
   and `.npmrc`, and `common/scripts/`. The lockfile is not among them, because
   Rush attributes it per project.
 - **PG-D6: It fails open.** If GitHub cannot be asked (the caller did not grant
-  `pull-requests: read`), or Rush cannot answer, the checks run, with a warning
-  saying why. The gate never stops a check it could not reason about. The exception is
+  `pull-requests: read`), the root branch cannot be fetched, or git or Rush cannot
+  answer, the checks run, with a warning saying why. The gate never stops a check it could not reason about. The exception is
   a stack whose root it may look for and cannot reach (PG-D4).
 - **PG-D7: Skipped inside the workflow, never by `on.*.paths`.** A job skipped by
   `if:` reports "skipped", which a required check accepts. A workflow a `paths:`

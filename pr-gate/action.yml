@@ -320,6 +320,41 @@ runs:
         echo "refused=" >> "$GITHUB_OUTPUT"
         echo "#$NUMBER pins no open effort's prerelease."
 
+    # The root branch as it is now, and what the decision reads of it. Neither checkout above keeps its
+    # credentials (persist-credentials: false): Decide runs the pull request's own code (Rush's
+    # install-run, its plugins). So this step alone has the token, in its environment, where it ends with
+    # the step: never in .git/config, never in an argument, never printed. The clone is partial
+    # (blob:none) and nothing after this step can fetch a blob, so the blobs that differ between the fork
+    # and the head come now, in one request. Rush reads the fork's lockfile among them; every other blob
+    # of the fork is the head's own, which the checkout brought.
+    - name: Fetch the stack's root
+      id: fetch
+      if: steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.paths != '')
+      shell: bash
+      env:
+        TOKEN: ${{ github.token }}
+        ROOT: ${{ steps.stack.outputs.root }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        GIT_TERMINAL_PROMPT: "0"
+      run: |
+        set -uo pipefail
+        basic="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+        echo "::add-mask::$basic"
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader"
+        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+        if ! git fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none origin "+refs/heads/$ROOT:refs/remotes/origin/$ROOT"; then
+          echo "::warning title=PR gate::Could not fetch $ROOT; the checks run."
+          exit 0
+        fi
+        # No shared history is Decide's to say. Blobs that do not come leave Rush unable to answer,
+        # and Decide then runs the checks.
+        if fork="$(git merge-base "$HEAD_SHA" "origin/$ROOT")"; then
+          git diff --no-renames --no-ext-diff --no-textconv --numstat "$fork" "$HEAD_SHA" > /dev/null ||
+            echo "::warning title=PR gate::Could not fetch the files the stack changes, as they were on $ROOT."
+        fi
+        echo "fetched=true" >> "$GITHUB_OUTPUT"
+
     - name: Decide
       id: decide
       shell: bash
@@ -329,6 +364,7 @@ runs:
         REASON: ${{ steps.stack.outputs.reason }}
         ROOT: ${{ steps.stack.outputs.root }}
         DRAFTS: ${{ steps.stack.outputs.drafts }}
+        FETCHED: ${{ steps.fetch.outputs.fetched }}
         NUMBER: ${{ github.event.pull_request.number }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PROJECTS: ${{ inputs.projects }}
@@ -349,12 +385,18 @@ runs:
           decide true "#$NUMBER is the top of its stack (or alone): it runs."
         fi
 
-        if ! git fetch --quiet --no-tags --filter=blob:none origin "+refs/heads/$ROOT:refs/remotes/origin/$ROOT"; then
-          echo "::warning title=PR gate::Could not fetch $ROOT; the checks run."
+        if [[ "${FETCHED:-}" != true ]]; then
           decide true "#$NUMBER: its root branch $ROOT could not be fetched, so it runs."
         fi
         fork="$(git merge-base "$HEAD_SHA" "origin/$ROOT")" || decide true "#$NUMBER shares no history with $ROOT, so it runs."
-        mapfile -t changed < <(git diff --name-only "$fork" "$HEAD_SHA")
+        # A moved file is both its paths, and naming them reads no blob. An answer git could not give
+        # is never "nothing changed".
+        names="$(git diff --no-renames --name-only "$fork" "$HEAD_SHA")" || {
+          echo "::warning title=PR gate::git could not say what the stack changes; the checks run."
+          decide true "#$NUMBER: git could not say what it changes since $ROOT, so it runs."
+        }
+        changed=()
+        [[ -z "$names" ]] || mapfile -t changed <<< "$names"
         echo "The stack changes ${#changed[@]} file(s) since it left $ROOT at ${fork:0:8}."
 
         # Globs, one per line; `*` crosses `/` in [[ == ]].
