@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015 # `ok` always succeeds, so `test && ok … || no …` is an if-then-else here.
-# effort-prerelease's versions (effort-prerelease/prerelease.mjs) in a throwaway Rush repository, against a fake
+# project-prerelease's versions (project-prerelease/prerelease.mjs) in a throwaway Rush repository, against a fake
 # `npm view … versions`: which packages a change file releases, x.y.(z+1)-<slug>.<n>, n past what the registry has, a
 # lock-step policy's one version, the change files left as they were, and the slugs it refuses. Needs node and jq.
 #
-#   test/effort-prerelease/run.sh
+#   test/project-prerelease/run.sh
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-script="$here/../../effort-prerelease/prerelease.mjs"
+script="$here/../../project-prerelease/prerelease.mjs"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -88,7 +88,7 @@ check "n starts at 0" '.n == 0 and .slug == "review"' "$said"
 [[ "$(jq -r '.[0].version' common/config/rush/version-policies.json)" == 1.4.3-review.0 ]] && ok "the policy's own version follows, in this checkout" || no "the policy is $(jq -r '.[0].version' common/config/rush/version-policies.json)"
 [[ "$(find common/changes -name '*.json' | wc -l | tr -d ' ')" == 4 ]] && ok "every change file is still there, for dev's release" || no "change files went"
 
-# 2. The registry has review.0 and review.3 of a's line (and another effort's, and another x.y.z): n is 4, for all.
+# 2. The registry has review.0 and review.3 of a's line (and another project's, and another x.y.z): n is 4, for all.
 repo
 echo '["1.4.2","1.4.3-review.0","1.4.3-review.3","1.4.3-other.9","1.4.4-review.7"]' > "$REGISTRY/@o__a"
 echo '"0.3.9"' > "$REGISTRY/@o__c"
@@ -122,15 +122,32 @@ rm -rf common/changes
 said="$(node "$script" --slug review)"
 check "no change files: no packages" '.packages == []' "$said"
 
+# 7. The target shape (one lockstep policy): every package, at the version the change files would release.
+target() {
+  repo
+  jq -n '{ projects: [ "a", "b" | { packageName: "@o/\(.)", projectFolder: "packages/\(.)", versionPolicyName: "libs" } ] }' > rush.json
+  rm -rf common/changes && mkdir -p common/changes/@o/a
+  echo "{ \"changes\": [{ \"packageName\": \"@o/a\", \"comment\": \"x\", \"type\": \"$1\" }], \"packageName\": \"@o/a\" }" > common/changes/@o/a/one.json
+}
+target minor
+said="$(node "$script" --slug review)"
+check "a contract change previews the minor it will be" '([.packages[].version] | unique) == ["1.5.0-review.0"]' "$said"
+check "…for every package of the repository" '(.packages | length) == 2' "$said"
+[[ "$(jq -r '.[0].version' common/config/rush/version-policies.json)" == 1.5.0-review.0 ]] && ok "…and the policy follows, in this checkout" || no "the policy is $(jq -r '.[0].version' common/config/rush/version-policies.json)"
+target patch
+check "a patch previews the patch" '([.packages[].version] | unique) == ["1.4.3-review.0"]' "$(node "$script" --slug review)"
+target none
+check "only none files: no prerelease" '.packages == []' "$(node "$script" --slug review)"
+
 # The action's own step: the slug from the branch, and its outputs.
-yq '.runs.steps[] | select(.id == "versions") | .run' "$here/../../effort-prerelease/action.yml" > "$work/step.sh"
+yq '.runs.steps[] | select(.id == "versions") | .run' "$here/../../project-prerelease/action.yml" > "$work/step.sh"
 repo
 out="$work/out"; summary="$work/summary"; : > "$out"; : > "$summary"
 GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$summary" SLUG="" REF_NAME="effort/review" USERCONFIG="" SCRIPT="$script" bash "$work/step.sh" > /dev/null
 grep -qx 'slug=review' "$out" && grep -qx 'count=3' "$out" && ok "the action: the slug from effort/review, three packages" || no "the action's outputs: $(cat "$out")"
 grep -q '@o/c@0.3.10-review.0' "$summary" && ok "…and its summary lists them" || no "summary: $(cat "$summary")"
 : > "$out"
-if GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$summary" SLUG="" REF_NAME="dev" USERCONFIG="" SCRIPT="$script" bash "$work/step.sh" > /dev/null 2>&1; then no "dev was taken for an effort branch"; else ok "the action refuses a branch that is not effort/<slug>"; fi
+if GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$summary" SLUG="" REF_NAME="dev" USERCONFIG="" SCRIPT="$script" bash "$work/step.sh" > /dev/null 2>&1; then no "dev was taken for a project's branch"; else ok "the action refuses a branch that is not effort/<slug>"; fi
 
 echo
-if [[ $failures -eq 0 ]]; then echo "All effort-prerelease cases pass."; else echo "$failures effort-prerelease case(s) failed."; exit 1; fi
+if [[ $failures -eq 0 ]]; then echo "All project-prerelease cases pass."; else echo "$failures project-prerelease case(s) failed."; exit 1; fi

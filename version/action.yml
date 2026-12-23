@@ -1,0 +1,51 @@
+name: "beplus version"
+description: >-
+  A library repository's next version, from its change files: the highest type among them, applied to its one
+  lockstep version policy. `plan` says what a release would be; `apply` makes it in this checkout. A repository not in
+  that shape yet is "legacy", and its workflow does what it did before (R1 of the beplus Ecosystem).
+
+inputs:
+  mode:
+    description: "`plan` (changes nothing) or `apply` (writes the versions and changelogs, deletes the change files)."
+    required: false
+    default: plan
+  force:
+    description: "Release at least this type, whatever the change files say: patch, minor or major. Empty: the change files decide."
+    required: false
+    default: ""
+
+outputs:
+  shape:
+    description: "`target` or `legacy`."
+    value: ${{ steps.version.outputs.shape }}
+  type:
+    description: "The release's type: none, patch, minor or major. Empty for `legacy`."
+    value: ${{ steps.version.outputs.type }}
+  releases:
+    description: "`true` when there is a release to make (`target`, and a type above none)."
+    value: ${{ steps.version.outputs.releases }}
+  from:
+    description: "The version now."
+    value: ${{ steps.version.outputs.from }}
+  to:
+    description: "The version the release makes."
+    value: ${{ steps.version.outputs.to }}
+
+runs:
+  using: composite
+  steps:
+    - name: Version from the change files
+      id: version
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        FORCE: ${{ inputs.force }}
+        SCRIPT: ${{ github.action_path }}/version.mjs
+      run: |
+        set -euo pipefail
+        said="$(node "$SCRIPT" --mode "$MODE" ${FORCE:+--force "$FORCE"})"
+        jq -r '"shape=\(.shape)", "type=\(.type // "")", "from=\(.from // "")", "to=\(.to // "")",
+               "releases=\(.shape == "target" and .type != "none")"' <<< "$said" >> "$GITHUB_OUTPUT"
+        jq -r 'if .shape == "legacy" then "Not in the target shape yet: \(.reasons | join("; ")). The workflow does what it did before."
+               elif .type == "none" then "No release: \(if (.files | length) > 0 then "every change file is \"none\"" else "no change file" end)."
+               else "\(.from) → \(.to) (\(.type)): \(.packages | map(.name) | join(", "))" end' <<< "$said"

@@ -1,23 +1,23 @@
-name: "beplus effort prerelease"
+name: "beplus project prerelease"
 description: >-
-  An effort branch's prerelease versions (AR-D14): each package its change files release gets
-  x.y.(z+1)-<slug>.<n>, written into its package.json in this checkout only. No `rush version
+  A project branch's prerelease versions (AR-D14, R1-D9): each package its change files release gets
+  x.y.z-<slug>.<n>, x.y.z the version they would release, written into its package.json in this checkout only. No `rush version
   --bump`, nothing committed: the change files stay for the real release on dev. Then
   library-publish.yml packs and publishes them under the dist-tag <slug>.
 
-# Why a mode of its own (README, "Effort prereleases"):
+# Why a mode of its own (README, "Project prereleases"):
 #
-#   - dev publishes real versions on each landing; each effort branch (effort/<slug>) publishes
-#     its own prereleases on each merge into it, so parallel efforts never share one next.N.
-#   - `rush version --bump` deletes the change files. An effort's prerelease must leave them,
+#   - dev publishes real versions on each landing; each project's branch (effort/<slug> until R2 renames
+#     it) publishes its own prereleases on each merge into it, so parallel projects never share one next.N.
+#   - `rush version --bump` deletes the change files. A project's prerelease must leave them,
 #     so dev's release still reads them and picks the bump the author chose.
 #   - n is one past the highest -<slug>.<n> of that x.y.z in the registry: every merge into
-#     the effort branch is a new version, and a lock-step policy's packages share it.
+#     the project's branch is a new version, and a lock-step policy's packages share it.
 
 inputs:
   slug:
     description: >-
-      The effort's slug: its dist-tag and prerelease identifier. Default: the branch's name
+      The project's slug: its dist-tag and prerelease identifier. Default: the branch's name
       after `effort/`.
     required: false
     default: ""
@@ -57,7 +57,7 @@ runs:
         set -euo pipefail
         slug="$SLUG"
         if [[ -z "$slug" ]]; then
-          [[ "$REF_NAME" == effort/* ]] || { echo "::error title=Effort prerelease::$REF_NAME is not an effort branch (effort/<slug>), and no slug was given."; exit 1; }
+          [[ "$REF_NAME" == effort/* ]] || { echo "::error title=Project prerelease::$REF_NAME is not a project's branch (effort/<slug>), and no slug was given."; exit 1; }
           slug="${REF_NAME#effort/}"
         fi
         said="$(node "$SCRIPT" --slug "$slug" ${USERCONFIG:+--userconfig "$USERCONFIG"})"
@@ -66,7 +66,7 @@ runs:
         echo "packages=$(jq -c .packages <<< "$said")" >> "$GITHUB_OUTPUT"
         echo "count=$(jq '.packages | length' <<< "$said")" >> "$GITHUB_OUTPUT"
         {
-          echo "### Effort prerelease: $slug"
+          echo "### Project prerelease: $slug"
           echo
           jq -r '.packages[] | "- `\(.name)@\(.version)`"' <<< "$said"
           jq -e '.packages | length > 0' <<< "$said" > /dev/null || echo "Nothing to release: no change file asks for one."
