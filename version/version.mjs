@@ -140,6 +140,23 @@ export function plan({ root = '.', force } = {}) {
   };
 }
 
+/**
+ * Rush refuses to version without a Git email, and a pull request's machine may have none (library-ci.yml's
+ * `configure-git: false`). There, one for that command alone, by Git's own environment; a set identity is left alone.
+ */
+function gitIdentity(root) {
+  const email = spawnSync('git', ['config', 'user.email'], { cwd: root, encoding: 'utf8' }).stdout?.trim();
+  if (email) return {};
+  const at = Number(process.env.GIT_CONFIG_COUNT) || 0;
+  return {
+    GIT_CONFIG_COUNT: String(at + 2),
+    [`GIT_CONFIG_KEY_${at}`]: 'user.email',
+    [`GIT_CONFIG_VALUE_${at}`]: 'github-actions[bot]@users.noreply.github.com',
+    [`GIT_CONFIG_KEY_${at + 1}`]: 'user.name',
+    [`GIT_CONFIG_VALUE_${at + 1}`]: 'github-actions[bot]',
+  };
+}
+
 /** The offset just after the value of `"<key>": <value>`, outside comments. */
 function findProperty(text, key) {
   for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g)) {
@@ -169,7 +186,7 @@ export function apply({ root = '.', force, log = console.error } = {}) {
 
   const at = findProperty(committed, 'policyName').end;
   fs.writeFileSync(policiesFile, `${committed.slice(0, at)},\n    "nextBump": "${planned.type}"${committed.slice(at)}`);
-  const run = spawnSync(process.execPath, ['common/scripts/install-run-rush.js', 'version', '--bump', '--override-bump', planned.type], { cwd: root, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, ['common/scripts/install-run-rush.js', 'version', '--bump', '--override-bump', planned.type], { cwd: root, encoding: 'utf8', env: { ...process.env, ...gitIdentity(root) } });
   log(`${run.stdout ?? ''}${run.stderr ?? ''}`.trimEnd());
 
   // The committed file again, its comments and layout with it, at the version Rush gave the policy.

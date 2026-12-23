@@ -131,6 +131,15 @@ said="$(node "$script" --mode plan 2>&1)" && no "a package behind its policy was
 repo 0.4.2 "" one=a:minor
 node common/scripts/install-run-rush.js version --bump > "$work/err" 2>&1 && no "Rush alone bumps a lockstep minor now: version.mjs no longer needs nextBump" || { grep -q 'Invalid version' "$work/err" && ok "Rush alone still refuses a lockstep minor (why apply writes nextBump)" || no "Rush failed another way: $(tail -n 2 "$work/err")"; }
 
+# A pull request's machine may have no Git identity (library-ci.yml's `configure-git: false`), and Rush refuses to version
+# without an email. `apply` gives it one for that command only.
+repo 0.4.2 "" one=a:patch
+git config --unset user.email; git config --unset user.name
+if GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null node "$script" --mode apply > "$work/err" 2>&1 && [[ "$(version a) $(version b) $(policy)" == "0.4.3 0.4.3 0.4.3" ]]; then
+  ok "apply works on a machine with no Git identity"
+else no "apply without a Git identity: $(tail -n 2 "$work/err")"; fi
+[[ -z "$(git config --local user.email)" ]] && ok "…and leaves the repository without one" || no "apply set a Git identity"
+
 # The action's step: its outputs.
 command -v yq > /dev/null && {
   yq '.runs.steps[] | select(.id == "version") | .run' "$here/../../version/action.yml" > "$work/step.sh"
