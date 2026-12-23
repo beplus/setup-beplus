@@ -1,0 +1,31 @@
+# The project prerelease's versions (project-prerelease/), in a throwaway Rush repository against a
+# fake `npm view`: which packages, x.y.z-<slug>.<n>, the change files kept, the slugs refused.
+# See test/project-prerelease/run.sh.
+name: Test project-prerelease
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - project-prerelease/**
+      - version/**
+      - test/project-prerelease/**
+      - .github/workflows/test-project-prerelease.yml
+  push:
+    branches: [main]
+    paths:
+      - project-prerelease/**
+      - version/**
+      - test/project-prerelease/**
+      - .github/workflows/test-project-prerelease.yml
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: test/project-prerelease/run.sh

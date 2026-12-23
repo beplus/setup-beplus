@@ -1,9 +1,10 @@
-name: "beplus change-file types"
+name: "beplus change files"
 description: >-
-  Refuses a Rush change file of type "none" for a package whose shipped files the pull request
-  changes. Rush holds a "none" change until a real bump, so it would merge, release nothing, and
-  leave dev's Publish failing on an empty version commit. "none" stays right for docs, tests, a
-  README, devDependencies and scripts. See none-for-shipped.mjs.
+  Holds a pull request's change files to the rule. In a repository in the target shape (../version), @beplus/change-tools
+  checks each one: a contract change names its contract and what a product must do, and a major waits for the estate's
+  1.0.0. That needs npm access to @beplus (the `cli` action with BE_NPM_AUTH). In every repository, it refuses
+  a Rush change file of type "none" for a package whose shipped files the pull request changes: it would merge and
+  release nothing. "none" stays right for docs, tests, a README, devDependencies and scripts. See none-for-shipped.mjs.
 
 inputs:
   base:
@@ -11,6 +12,10 @@ inputs:
       The ref the pull request's changes are measured from, from where it left it (merge base),
       e.g. origin/dev. Needs a checkout with history (fetch-depth 0).
     required: true
+  title:
+    description: "The pull request's title: a `!` in it with no contract change is a warning."
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -21,3 +26,14 @@ runs:
         SCRIPT: ${{ github.action_path }}/none-for-shipped.mjs
         BASE: ${{ inputs.base }}
       run: node "$SCRIPT" "$BASE"
+
+    - id: shape
+      uses: beplus/setup-beplus/version@v2
+
+    - name: The change files keep the rule
+      if: steps.shape.outputs.shape == 'target'
+      uses: beplus/setup-beplus/change@v2
+      with:
+        command: check
+        base: ${{ inputs.base }}
+        title: ${{ inputs.title }}

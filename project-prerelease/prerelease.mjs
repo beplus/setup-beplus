@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-// An effort branch's prerelease versions (plan "Agents review agents", AR-D14): every package the change files
-// release gets `x.y.(z+1)-<slug>.<n>`, written into its package.json in this checkout only. Nothing is committed, and
+// A project branch's prerelease versions (plan "Agents review agents", AR-D14): every package the change files
+// release gets `x.y.z-<slug>.<n>`, x.y.z the version they would release (R1-D9), written into its package.json in this checkout only. Nothing is committed, and
 // `rush version --bump` never runs, so the change files stay for the real release on dev.
 //
 //   node prerelease.mjs --slug <slug> [--userconfig <npmrc>] [--dry-run]
+//
+// In the target shape (one lockstep policy: ../version/version.mjs) that is version.mjs's plan: every package, at its
+// `to`, so a project with a contract change previews 0.5.0-<slug>.1. Only `none` files, no prerelease. What follows is
+// for a repository not in that shape yet.
 //
 // Which packages: Rush's own rule for a release, read from common/changes. A lock-step policy moves when any of its
 // projects has a change file (all its projects, one version); any other project when it has a patch, minor or major
@@ -12,12 +16,13 @@
 // The version: x.y.z+1 from the package's own version (a lock-step policy's from the policy). A version that is a
 // prerelease already (0.1.0-next.3) keeps its x.y.z: its real release is that x.y.z. Then `-<slug>.<n>`: n is one
 // past the highest `-<slug>.<n>` of that x.y.z any of these packages has in the registry (`npm view … versions`), so
-// every push to the effort branch publishes a new one, and a lock-step policy's packages share it. 0 the first time.
+// every push to the project's branch publishes a new one, and a lock-step policy's packages share it. 0 the first time.
 //
 // It prints one JSON object: { slug, n, packages: [{ name, folder, version }] }.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { plan as planVersion } from '../version/version.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -28,20 +33,20 @@ const dryRun = args.includes('--dry-run');
 const slug = flag('slug') ?? '';
 const userconfig = flag('userconfig');
 
-/** Words an effort's slug may not be: npm's and this pipeline's own dist-tags, and libraries' prerelease line. */
+/** Words a project's slug may not be: npm's and this pipeline's own dist-tags, and libraries' prerelease line. */
 const RESERVED = ['latest', 'dev', 'stage', 'prod', 'next', 'catch-up'];
 
 function fail(message) {
-  console.error(`::error title=Effort prerelease::${message}`);
+  console.error(`::error title=Project prerelease::${message}`);
   process.exit(1);
 }
 
 // A slug is a dist-tag and a prerelease identifier: lower-case letters, digits and dashes, a letter in it (npm refuses
 // a dist-tag that reads as a version range, `1` or `v2`), at most 40.
 if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(slug) || slug.length > 40 || !/[a-z]/.test(slug) || /^v\d/.test(slug)) {
-  fail(`"${slug}" is not an effort's slug: lower-case letters, digits and dashes, with a letter, at most 40 (effort/<slug>).`);
+  fail(`"${slug}" is not a project's slug: lower-case letters, digits and dashes, with a letter, at most 40 (effort/<slug>).`);
 }
-if (RESERVED.includes(slug)) fail(`"${slug}" is a dist-tag this pipeline uses already: name the effort otherwise.`);
+if (RESERVED.includes(slug)) fail(`"${slug}" is a dist-tag this pipeline uses already: name the project otherwise.`);
 
 const readJsonc = (file) => {
   const keepStrings = (match) => (match[0] === '"' ? match : '');
@@ -54,6 +59,12 @@ const readJsonc = (file) => {
 
 if (!fs.existsSync('rush.json')) fail('There is no rush.json here: run it in the repository root.');
 const rush = readJsonc('rush.json');
+let planned;
+try {
+  planned = planVersion();
+} catch (error) {
+  fail(error.message);
+}
 const policiesFile = 'common/config/rush/version-policies.json';
 const policies = fs.existsSync(policiesFile) ? readJsonc(policiesFile) : [];
 const policyOf = (name) => policies.find((p) => p.policyName === name);
@@ -89,6 +100,7 @@ const lockStepMoves = new Set(
 );
 
 const targets = projects.filter((p) => {
+  if (planned.shape === 'target') return planned.type !== 'none';
   const policy = policyOf(p.versionPolicyName);
   if (policy?.definitionName === 'lockStepVersion') return lockStepMoves.has(policy.policyName);
   return bumping.has(p.packageName);
@@ -104,6 +116,10 @@ function baseOf(version, where) {
 
 for (const t of targets) {
   const policy = policyOf(t.versionPolicyName);
+  if (planned.shape === 'target') {
+    t.base = planned.to;
+    continue;
+  }
   t.base = policy?.definitionName === 'lockStepVersion' && policy.version ? baseOf(policy.version, `the policy ${policy.policyName}`) : baseOf(t.pkg.version, t.packageName);
 }
 
@@ -139,9 +155,9 @@ if (!dryRun) {
     fs.writeFileSync(t.file, `${JSON.stringify(t.pkg, null, 2)}\n`);
   }
   // A lock-step policy's own version follows its projects', in this checkout only.
-  if (lockStepMoves.size) {
+  if (lockStepMoves.size || planned.shape === 'target') {
     for (const policy of policies) {
-      if (!lockStepMoves.has(policy.policyName)) continue;
+      if (planned.shape !== 'target' && !lockStepMoves.has(policy.policyName)) continue;
       const member = targets.find((t) => t.versionPolicyName === policy.policyName);
       if (member) policy.version = member.pkg.version;
     }

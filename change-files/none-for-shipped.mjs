@@ -11,8 +11,11 @@
  *   node none-for-shipped.mjs <base ref>      (from the repository's root, e.g. origin/dev)
  *
  * Reads only the change files the PR adds or changes, and only the files it changes under each
- * package's folder, measured from where the PR left <base ref>. A package in a lock-step version
- * policy is skipped: its policy, not the change type, decides its bump.
+ * package's folder, measured from where the PR left <base ref>.
+ *
+ * In the target shape (one lockstep policy, no `nextBump`: version/version.mjs) the change files' types decide the
+ * release, so a lockstep package is held to the same rule. In a repository not there yet, a lock-step package is
+ * skipped: its policy, not the change type, decides its bump.
  *
  * Exits 1 with a `::error` per change file it refuses, 0 otherwise.
  */
@@ -39,9 +42,12 @@ const parseJsonc = (text) => {
 
 const rush = parseJsonc(readFileSync('rush.json', 'utf8'));
 const policiesFile = 'common/config/rush/version-policies.json';
+const policies = existsSync(policiesFile) ? parseJsonc(readFileSync(policiesFile, 'utf8')) : [];
+// The one question asked of version.mjs's shape here: do the change files' types decide this policy's bump?
+const typesDecide = policies.length === 1 && !policies[0].nextBump;
 const lockStep = new Set(
-  (existsSync(policiesFile) ? parseJsonc(readFileSync(policiesFile, 'utf8')) : [])
-    .filter((policy) => policy.definitionName === 'lockStepVersion')
+  policies
+    .filter((policy) => policy.definitionName === 'lockStepVersion' && !typesDecide)
     .map((policy) => policy.policyName),
 );
 const projects = new Map((rush.projects ?? []).map((project) => [project.packageName, project]));

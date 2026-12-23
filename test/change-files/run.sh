@@ -106,6 +106,14 @@ expect 'none for a deleted source file is refused' 1
 setup; change_file @beplus/lib none; echo 'export const b = 2;' >> packages/core/locked/src/index.ts; commit
 expect 'none for a package the PR does not touch' 0
 
+# The target shape: the types decide, so a lockstep package is held to them too.
+target() { echo '[{ "policyName": "together", "definitionName": "lockStepVersion", "version": "1.0.0" }]' > common/config/rush/version-policies.json; }
+setup; target; change_file @beplus/locked none; echo 'export const b = 2;' >> packages/core/locked/src/index.ts; commit
+expect 'none for a source change in the target shape is refused' 1
+
+setup; target; change_file @beplus/locked none; echo more >> packages/core/locked/docs/intro.md; commit
+expect 'none for docs in the target shape' 0
+
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures case(s) failed"
   exit 1

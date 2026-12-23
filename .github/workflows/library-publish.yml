@@ -33,10 +33,10 @@
 # then carries the docs package alone.
 #
 # The caller triggers on every push to dev, stage and prod, with no `paths` filter (see `plan`), and
-# on every push to effort/** for an effort's prereleases (`prerelease`, AR-D14); on any other branch
+# on every push to effort/** for a project's prereleases (`prerelease`, AR-D14); on any other branch
 # this does nothing.
 #
-#   effort/<slug>  publishes x.y.(z+1)-<slug>.<n> of each package its change files release, under the
+#   effort/<slug>  publishes x.y.z-<slug>.<n> of each package its change files release, under the
 #                  dist-tag <slug>: never committed, the change files kept for dev's real release.
 #
 #   uses: beplus/setup-beplus/.github/workflows/library-publish.yml@v2
@@ -72,8 +72,10 @@ on:
         type: boolean
       bump-type:
         description: >-
-          Bump type, passed through from the caller's workflow_dispatch. Rush applies it to
-          lock-step version policies only; "none" (a push) means "patch", as it did before.
+          Bump type, passed through from the caller's workflow_dispatch. In the target shape
+          (one lockstep policy, no nextBump) the change files decide, and this is read for a forced
+          release only: minor, or anything else for a patch. In a repository not there yet, Rush applies
+          it to lock-step version policies; "none" (a push) means "patch", as it did before.
         required: false
         type: string
         default: "none"
@@ -141,7 +143,9 @@ jobs:
   # and a promotion's diff has no change file (the version commit deletes them), so a filter could
   # keep a push to stage or prod from promoting anything. It decides as `release` does after
   # building, and `release` decides again on the dev it builds: force, change files, or dev on a
-  # version commit (a re-run of a release whose publishing failed).
+  # version commit (a re-run of a release whose publishing failed). In a repository in the target shape
+  # (one lockstep policy, no nextBump: ../../version), change files that are all "none" release nothing,
+  # so such a landing costs these seconds and no build.
   plan:
     name: Plan on dev
     if: >-
@@ -153,29 +157,37 @@ jobs:
       release: ${{ steps.plan.outputs.release }}
 
     steps:
-      # dev as it is now, as `release` checks it out, and only the change files.
+      # dev as it is now, as `release` checks it out.
       - name: Checkout dev
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
-          sparse-checkout: common/changes
+
+      - name: The release the change files make
+        id: version
+        uses: beplus/setup-beplus/version@v2
 
       - name: Anything to release?
         id: plan
         env:
           FORCE: ${{ inputs.force }}
+          SHAPE: ${{ steps.version.outputs.shape }}
+          RELEASES: ${{ steps.version.outputs.releases }}
         run: |
           if [ "$FORCE" = "true" ]; then
             echo "Force mode: releasing."
             echo "release=true" >> "$GITHUB_OUTPUT"
-          elif [ -d common/changes ] && [ "$(ls -A common/changes)" ]; then
+          elif [ "$RELEASES" = "true" ]; then
+            echo "Change files on dev: releasing."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif [ "$SHAPE" = "legacy" ] && [ -d common/changes ] && [ "$(ls -A common/changes)" ]; then
             echo "Change files on dev: releasing."
             echo "release=true" >> "$GITHUB_OUTPUT"
           elif git log -1 --format=%s | grep -q '^chore: publish packages'; then
             echo "dev is a version commit: publishing the versions it carries."
             echo "release=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Nothing to release: no change files on dev, and dev is not on a version commit."
+            echo "Nothing to release: no change file on dev asks for a release, and dev is not on a version commit."
             echo "release=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -212,13 +224,15 @@ jobs:
 
     steps:
       # dev as it is now, not the commit that started the run: a run that waited behind another must
-      # build on that run's version commit, and release every change merged since. Two commits deep,
-      # so a re-run that finds dev on a version commit can still see what that commit changed.
+      # build on that run's version commit, and release every change merged since. With its history, so the
+      # changelog names the commit and pull request of each change file; without old files' contents, which
+      # nothing here reads.
       - name: Checkout monorepo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
-          fetch-depth: 2
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Configure Git
         uses: beplus/setup-beplus/git@v2
@@ -260,6 +274,21 @@ jobs:
       - name: Install the Dependencies
         run: node ./common/scripts/install-run-rush.js install
 
+      # The release's type, from the change files (R1-D4): what a caller passes as `bump-type` counts for a forced
+      # release only, where anything but minor or major is a patch.
+      - name: The release the change files make
+        id: version
+        uses: beplus/setup-beplus/version@v2
+        with:
+          force: ${{ inputs.force && (inputs.bump-type == 'minor' || inputs.bump-type == 'major') && inputs.bump-type || inputs.force && 'patch' || '' }}
+
+      # From npm.beplus.cloud, before the next step makes CodeArtifact this job's registry.
+      - name: Install change-tools
+        if: steps.version.outputs.shape == 'target'
+        uses: beplus/setup-beplus/change@v2
+        with:
+          command: install
+
       - name: Authenticate with AWS CodeArtifact
         run: |
           # The environment decides which CodeArtifact domain/repository the
@@ -279,9 +308,14 @@ jobs:
 
       - name: Check for changes (Rush Change)
         id: rush-change
+        env:
+          SHAPE: ${{ steps.version.outputs.shape }}
+          RELEASES: ${{ steps.version.outputs.releases }}
         run: |
+          if [ "$SHAPE" = "target" ]; then
+            echo "has-changes=$RELEASES" >> "$GITHUB_OUTPUT"
           # In "force" mode, skip change verification
-          if [ "${{ inputs.force }}" = "true" ]; then
+          elif [ "${{ inputs.force }}" = "true" ]; then
             echo "has-changes=true" >> $GITHUB_OUTPUT
             echo "🐛 FORCE MODE: Skipping change verification"
           elif [ -d "common/changes" ] && [ "$(ls -A common/changes)" ]; then
@@ -308,7 +342,7 @@ jobs:
           fi
 
       - name: Create a change file for forced mode
-        if: inputs.force && inputs.force-change-files
+        if: inputs.force && inputs.force-change-files && steps.version.outputs.shape == 'legacy'
         run: |
           mkdir -p common/changes
           # A change file's type is none, patch, minor or major: Rush refuses "prerelease" and the
@@ -345,13 +379,34 @@ jobs:
             echo "✅ Created change file for $SCOPED_NAME (type: $BUMP_TYPE)"
           done <<< "$BE_PACKAGES"
 
+      # The target shape: the changelog first, because it reads the change files that versioning deletes. Then
+      # every package moves to the planned version, whatever `bump-type` the caller passes, and version.mjs checks
+      # that Rush made exactly that. A failure here has pushed and published nothing.
+      - name: Write the changelog
+        if: steps.version.outputs.releases == 'true'
+        uses: beplus/setup-beplus/change@v2
+        with:
+          command: write
+          from: ${{ steps.version.outputs.from }}
+          to: ${{ steps.version.outputs.to }}
+          type: ${{ steps.version.outputs.type }}
+
+      - name: Version packages
+        if: steps.version.outputs.releases == 'true'
+        uses: beplus/setup-beplus/version@v2
+        with:
+          mode: apply
+          force: ${{ inputs.force && (inputs.bump-type == 'minor' || inputs.bump-type == 'major') && inputs.bump-type || inputs.force && 'patch' || '' }}
+
+      # From here to "After versioning": a repository not in the target shape yet, as before R1.
+      #
       # In the copies this replaces, a push had no inputs, so `inputs.bump-type || 'patch'` was
       # "patch". Here a push arrives as "none", which that expression passed through and Rush
       # rejects ("The value of override-bump is not valid"): a push with change files failed. "none"
       # is "patch" again, as it already is for the forced-mode change files above. It only moves
       # lock-step policies; a caller on a prerelease line passes "prerelease".
       - name: Version packages (Rush)
-        if: steps.rush-change.outputs.has-changes == 'true'
+        if: steps.rush-change.outputs.has-changes == 'true' && steps.version.outputs.shape == 'legacy'
         run: |
           node ./common/scripts/install-run-rush.js version --bump --override-bump ${{ (inputs.bump-type == '' || inputs.bump-type == 'none') && 'patch' || inputs.bump-type }}
 
@@ -365,7 +420,7 @@ jobs:
       # then deleted: each prerelease carries its own notes. A project Rush did write an entry for
       # is left alone.
       - name: Write the changelogs Rush leaves out
-        if: steps.rush-change.outputs.has-changes == 'true'
+        if: steps.rush-change.outputs.has-changes == 'true' && steps.version.outputs.shape == 'legacy'
         run: |
           cat > "${RUNNER_TEMP}/changelogs.cjs" <<'EOF'
           const fs = require('fs');
@@ -519,9 +574,13 @@ jobs:
             echo "committed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # A tag per package, and in the target shape one for the repository's version, v0.Y.Z.
       - name: Create git tags from CHANGELOGs
         if: steps.rush-change.outputs.has-changes == 'true' && steps.version-commit.outputs.committed == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.releases == 'true' && steps.version.outputs.to || '' }}
         run: |
+          if [ -n "$VERSION" ]; then git tag -a "v$VERSION" -m "v$VERSION"; fi
           # Find CHANGELOG.json files that were modified by rush version
           git diff HEAD~1 --name-only | grep "CHANGELOG.json$" | while read changelog; do
             if [ -f "$changelog" ]; then
@@ -583,10 +642,45 @@ jobs:
             fi
           done
 
-      # One per tag the version commit created, with its tarball. prod's promotion makes them full
+      # The target shape: one pre-release for the repository's version, with its notes, CHANGELOG.json and every
+      # tarball (R1-D12). A re-run finds dev on the version commit, so the version is the one the packages carry now,
+      # and the notes come from CHANGELOG.json; one the changelog lacks was released before R1, and goes the way below.
+      - name: Which version to release on GitHub
+        id: repository-release
+        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false' && steps.version.outputs.shape == 'target'
+        env:
+          VERSION: ${{ steps.version.outputs.to }}
+        run: |
+          if [ -f CHANGELOG.json ] && jq -e --arg v "$VERSION" 'any(.versions[]; .version == $v)' CHANGELOG.json > /dev/null; then
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Its release notes
+        id: notes
+        if: steps.repository-release.outputs.version != ''
+        uses: beplus/setup-beplus/change@v2
+        with:
+          command: notes
+          to: ${{ steps.repository-release.outputs.version }}
+
+      - name: Create the GitHub pre-release
+        if: steps.repository-release.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.repository-release.outputs.version }}
+          NOTES: ${{ steps.notes.outputs.notes }}
+        run: |
+          { echo "## $VERSION"; echo; cat "$NOTES"; } >> "$GITHUB_STEP_SUMMARY"
+          # GitHub refuses a body over 125,000 characters.
+          head -c 120000 "$NOTES" > "${NOTES}.body"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "$VERSION" \
+            --notes-file "${NOTES}.body" CHANGELOG.json "$BE_PACKAGES_DIR"/*.tgz \
+            || echo "::warning::Could not create the release v${VERSION}."
+
+      # Otherwise one per tag the version commit created, with its tarball. prod's promotion makes them full
       # releases.
       - name: Create GitHub pre-releases with artifacts
-        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false'
+        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false' && steps.repository-release.outputs.version == ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -606,7 +700,7 @@ jobs:
           done
 
       - name: Create release notes
-        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false'
+        if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false' && steps.repository-release.outputs.version == ''
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
@@ -654,9 +748,10 @@ jobs:
               .addRaw(allReleaseNotes)
               .write();
 
-  # `prerelease` publishes an effort branch's prereleases (AR-D14 of "Agents review agents"), on every push to
-  # effort/<slug> — the caller adds `effort/**` to its push branches. Each package the branch's change files release
-  # gets x.y.(z+1)-<slug>.<n> (effort-prerelease/): written into its package.json here, never committed, and
+  # `prerelease` publishes a project branch's prereleases (AR-D14 of "Agents review agents"), on every push to
+  # effort/<slug> (the branch's name until R2 renames it) — the caller adds `effort/**` to its push branches. Each
+  # package the branch's change files release gets x.y.z-<slug>.<n>, x.y.z the version they would release
+  # (project-prerelease/): written into its package.json here, never committed, and
   # `rush version --bump` never runs, so the change files stay for dev's real release. They go to GitHub Packages and
   # dev's CodeArtifact under the dist-tag <slug>, never `dev` or `latest`: an install that names no tag never gets
   # one. No tags, no GitHub releases, no changelog. The job claims the `dev` environment (its CodeArtifact and its
@@ -670,7 +765,7 @@ jobs:
 
     environment: dev
 
-    # One at a time per effort: two runs at once would count the same n.
+    # One at a time per project: two runs at once would count the same n.
     concurrency:
       group: library-prerelease-${{ github.ref_name }}
       cancel-in-progress: false
@@ -680,8 +775,8 @@ jobs:
       BE_PACKAGES: ${{ inputs.packages }}
 
     steps:
-      # The effort branch as it is now: a run that waited behind another releases what was merged since.
-      - name: Checkout the effort branch
+      # The project's branch as it is now: a run that waited behind another releases what was merged since.
+      - name: Checkout the project's branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref_name }}
@@ -702,7 +797,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-rush-
 
-      # dev's role: an effort's prereleases go to dev's CodeArtifact.
+      # dev's role: a project's prereleases go to dev's CodeArtifact.
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-dev-npm-publishing
@@ -747,7 +842,7 @@ jobs:
 
       - name: Prerelease versions
         id: versions
-        uses: beplus/setup-beplus/effort-prerelease@v2
+        uses: beplus/setup-beplus/project-prerelease@v2
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -783,7 +878,7 @@ jobs:
           exit "$failed"
 
       # Only the prereleases: a tarball of any other version is one this run did not make, and is left.
-      - name: Publish to GitHub Packages, then CodeArtifact, under the effort's dist-tag
+      - name: Publish to GitHub Packages, then CodeArtifact, under the project's dist-tag
         if: steps.versions.outputs.count != '0'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1161,15 +1256,20 @@ jobs:
             echo "::warning::Could not list the GitHub releases, so none was made a full release."
             exit 0
           fi
-          # Rush tags a release <name>_v<version>.
+          # A release is the repository's version, v<version>, or before R1 a package's, <name>_v<version>, as Rush
+          # tags it. The docs package's versions are its own, so only a library's names a v<version>.
+          libraries=$(sed 's/@[^@]*$//' "${RUNNER_TEMP}/promote.txt")
           while read -r spec _; do
-            release="${spec%@*}_v${spec##*@}"
+            echo "${spec%@*}_v${spec##*@}"
+            if grep -qxF "${spec%@*}" <<< "$libraries"; then echo "v${spec##*@}"; fi
+          done < "${RUNNER_TEMP}/landed.txt" | sort -u | while read -r release; do
             grep -qxF "$release" <<< "$prereleases" || continue
             gh release edit "$release" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest=false \
               || echo "::warning::Could not make ${release} a full release."
-          done < "${RUNNER_TEMP}/landed.txt"
+          done
 
-      # "Latest" is one package's release at this commit, so the badge always shows what prod's
+      # "Latest" is the release of the repository's version when this commit's packages share one and it has a release
+      # (R1-D12). Otherwise, before R1: "Latest" is one package's release at this commit, so the badge always shows what prod's
       # `latest` is: `latest-release`'s, else the only package's, else the one named after the
       # repository. With none of them it stays where it is. Set on every promotion, so it also moves
       # a badge an earlier one left behind.
@@ -1181,6 +1281,12 @@ jobs:
           REPOSITORY_NAME: ${{ github.event.repository.name }}
         run: |
           promoted="${RUNNER_TEMP}/promote.txt"
+          versions=$(sed 's/.*@//' "$promoted" | sort -u)
+          if [ "$(wc -l <<< "$versions")" -eq 1 ] && gh release view "v${versions}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "v${versions}" --repo "$GITHUB_REPOSITORY" --latest > /dev/null \
+              && echo "Marked v${versions} Latest." || echo "::warning::Could not mark v${versions} Latest."
+            exit 0
+          fi
           if [ -n "$LATEST_RELEASE" ]; then
             name=$LATEST_RELEASE
           elif [ "$(wc -l < "$promoted")" -eq 1 ]; then

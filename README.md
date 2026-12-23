@@ -37,7 +37,7 @@ Configures Git for secure operations using a GitHub App token.
 Decides whether a pull request's checks run: never on a draft, only on the top PR
 of a stack (its tree holds every PR below it), and only when the stack impacts the
 Rush projects (or changes the paths) the check reads. A stack into `dev` that pins an
-open effort's prerelease is refused (PG-D8). Every reusable workflow below
+open project's prerelease is refused (PG-D8). Every reusable workflow below
 takes it as `pr-gate: true`, off by default. See [PR-GATE.md](./pr-gate/PR-GATE.md).
 
 ```yaml
@@ -47,32 +47,70 @@ takes it as `pr-gate: true`, off by default. See [PR-GATE.md](./pr-gate/PR-GATE.
     projects: "@bepluscloud/console"
 ```
 
+### [`version`](./version/action.yml)
+A library repository's next version, from its change files (R1 of the beplus Ecosystem). Every published
+package of a repository shares one version, and the highest type among the change files moves it:
+
+| The change files | From 0.4.2 | From 0.1.0-next.9 | From 2.52.0 (the CLI) |
+|---|---|---|---|
+| only `none` | no release | no release | no release |
+| `patch` | 0.4.3 | 0.1.0 | 2.52.1 |
+| `minor` | 0.5.0 | 0.1.0 | 2.53.0 |
+| `major` | refused | refused | 3.0.0 |
+
+- **The target shape** is one `lockStepVersion` policy, named by every published project, with no `nextBump` and no
+  `mainProject`. `shape` says whether a repository is in it. One that is not (`legacy`) releases as it did before,
+  and the output says what is missing.
+- **`mode: plan`** changes nothing. **`mode: apply`** runs `rush version --bump` with that type and checks what Rush
+  made: every package and the policy at the planned version, no change file left.
+- Rush moves a lockstep policy by its `nextBump`, or by `--override-bump`, and never reads a change file's type for
+  it. So `apply` writes `nextBump` into the policy for that one command and takes it out again; nobody commits one.
+- **`force`** releases at least that type whatever the change files say, for a dispatch.
+
+```yaml
+- id: version
+  uses: beplus/setup-beplus/version@v2
+- if: steps.version.outputs.releases == 'true'
+  run: echo "${{ steps.version.outputs.from }} becomes ${{ steps.version.outputs.to }}"
+```
+
+### [`change`](./change/action.yml)
+Runs [`@beplus/change-tools`](https://github.com/beplus/change) at the one version pinned in the action: `check` a pull
+request's change files, `preview` the release they make, `write` it into the repository's `CHANGELOG.md` and
+`CHANGELOG.json` (before `version`'s `apply`, which deletes the change files), or print a version's `notes`. A new
+version of the tool reaches every repository when `v2` moves.
+
 ### [`change-files`](./change-files/action.yml)
-Refuses a Rush change file of type `none` for a package whose shipped files the pull
-request changes: its source, or its `package.json` beyond `devDependencies` and
-`scripts` (`engines`, `dependencies`, `exports`, …). Rush holds a `none` change until a
-real bump, so such a PR merges, releases nothing, and dev's Publish fails on an empty
-version commit. `none` stays right for docs, tests, a README, devDependencies and
-scripts; a lock-step package is left to its policy. library-ci.yml runs it on every
-pull request (`none-check`, on by default).
+Holds a pull request's change files to the rule. library-ci.yml runs it on every pull request (`none-check`, on by
+default).
+
+- **In every repository**, a change file of type `none` is refused for a package whose shipped files the pull request
+  changes: its source, or its `package.json` beyond `devDependencies` and `scripts` (`engines`, `dependencies`,
+  `exports`, …). It would merge and release nothing. `none` stays right for docs, tests, a README, devDependencies and
+  scripts. In a repository not in the target shape, a lock-step package is left to its policy.
+- **In the target shape**, `change` checks each change file too. Below 1.0 a contract change is a `minor` and says so:
+  its `customFields` name the `contract` (`api`, `db`, `events`, `config`, `peer`, `cli` or `ui`) and the `upgrade`,
+  what a product must do. A `major` is refused below 1.0. A change to a Smithy model, a new migration, a peer or an
+  engines range with no contract change is a warning: only its author knows whether a product has to act.
 
 ```yaml
 - uses: beplus/setup-beplus/change-files@v2
   with:
     base: origin/dev
+    title: ${{ github.event.pull_request.title }}
 ```
 
-### [`effort-prerelease`](./effort-prerelease/action.yml)
-An effort branch's prerelease versions (AR-D14): every package its change files
-release gets `x.y.(z+1)-<slug>.<n>`, written into its `package.json` in the
-checkout only. `rush version --bump` never runs and nothing is committed, so the
-change files stay for the real release on `dev`. `n` is one past the highest
-`-<slug>.<n>` of that `x.y.z` in the registry. library-publish.yml's `prerelease`
-job runs it on a push to `effort/**`, then publishes under the dist-tag `<slug>`.
+### [`project-prerelease`](./project-prerelease/action.yml)
+A project branch's prerelease versions (AR-D14, R1-D9): every package its change files release gets
+`x.y.z-<slug>.<n>`, `x.y.z` the version they would release, written into its `package.json` in the checkout only. In
+a repository not in the target shape, `x.y.z` is one patch up. `rush version --bump` never runs and nothing is
+committed, so the change files stay for the real release on `dev`. `n` is one past the highest `-<slug>.<n>` of that
+`x.y.z` in the registry. library-publish.yml's `prerelease` job runs it on a push to `effort/**` (the branches' name
+until R2 renames them), then publishes under the dist-tag `<slug>`.
 
 ```yaml
 - id: versions
-  uses: beplus/setup-beplus/effort-prerelease@v2
+  uses: beplus/setup-beplus/project-prerelease@v2
   with:
     userconfig: ${{ runner.temp }}/.npmrc-github
 ```
@@ -165,7 +203,8 @@ and stage and prod publish those same bytes — never a build of their own:
   A version the registry refuses (one archived there on purpose) is a warning, not
   a failed run, and the next promotion tries it again. prod makes each one's GitHub
   release a full release; none of them takes "Latest" from the newest.
-- **"Latest" on GitHub** is one release: the version prod promoted of the package
+- **"Latest" on GitHub** is one release: in the target shape the repository's version, `v0.Y.Z`. Before that it is
+  the version prod promoted of the package
   `latest-release` names, else of the repository's only package, else of the one named
   after the repository (`@beplus/cdk` in beplus/cdk). With none of them, prod leaves the
   badge alone. It is set on every prod promotion, so it always matches prod's `latest`.
@@ -195,19 +234,21 @@ and stage and prod publish those same bytes — never a build of their own:
   version. If something is merged to dev while it builds, the push is rejected and
   nothing is published; the run that merge started (queued behind this one) releases
   both.
-- **Every version gets a changelog entry, a tag and a release.** Rush writes no
+- **Every version gets a changelog entry, a tag and a release.** In the target shape: one entry for the repository in
+  its root `CHANGELOG.md` and `CHANGELOG.json`, the tag `v0.Y.Z` beside Rush's tag per package, and one GitHub
+  pre-release with the notes, `CHANGELOG.json` and every tarball. In the others, one release per package, and Rush writes no
   changelog for a prerelease (`0.1.0-next.N`), so the workflow writes the entry
   from the change files and deletes them, as Rush does for a final version.
 - **No `paths` filter.** A caller triggers on every push to the three branches. GitHub
   matches `paths` against the first 300 changed files only, and a promotion's diff
   has no change file (the version commit deletes them), so a filter could keep a
   push to stage or prod from promoting anything. On dev, the `plan` job does the
-  filter's work instead: it checks out only `common/changes` and decides in seconds
-  whether there is anything to release (force, change files, or dev on a version
-  commit), so a push with nothing to release never installs or builds.
-- **Effort branches** (AR-D14 of "Agents review agents"). A push to `effort/<slug>`
+  filter's work instead: it decides in seconds whether there is anything to release
+  (force, a change file above `none`, or dev on a version commit), so a push with
+  nothing to release never installs or builds.
+- **Project branches** (AR-D14 of "Agents review agents"). A push to `effort/<slug>`
   publishes a prerelease of every package the branch's change files release:
-  `x.y.(z+1)-<slug>.<n>` (`effort-prerelease/`), to GitHub Packages and dev's
+  `x.y.z-<slug>.<n>` (`project-prerelease/`), to GitHub Packages and dev's
   CodeArtifact under the dist-tag `<slug>`, never `dev` or `latest`. Nothing is
   committed, `rush version --bump` never runs, and no tag or release is made, so the
   change files stay for dev's real release, which picks the bump the author chose. `n`
@@ -215,7 +256,7 @@ and stage and prod publish those same bytes — never a build of their own:
   merge into the branch is a new version. A caller opts in by adding `effort/**` to
   its push branches. The job claims the `dev` environment (its role and its
   CodeArtifact), so that environment's deployment branches must admit `effort/**`.
-  A product pins the prerelease on its own effort branch; the PR gate refuses it in a
+  A product pins the prerelease on its own project branch; the PR gate refuses it in a
   PR into `dev` (PG-D8).
 - **Other branches.** The workflow does nothing on any branch but these three and
   `effort/**`.

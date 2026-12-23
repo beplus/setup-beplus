@@ -1,0 +1,71 @@
+name: "beplus change"
+description: >-
+  Runs @beplus/change-tools at the one version pinned here: `check` holds a pull request's change files to the rule,
+  `preview` prints the notes of the release they make, `write` puts that release on top of the repository's
+  CHANGELOG.md and CHANGELOG.json, `notes` prints a version's. Needs npm access to @beplus (the `cli` action with
+  BE_NPM_AUTH), and a checkout with history. A new version reaches every repository when setup-beplus's v2 moves.
+
+inputs:
+  command:
+    description: "check, preview, write or notes; or `install`, which only fetches the tool (before npm's registry changes)."
+    required: true
+  base:
+    description: "check: the ref the pull request leaves from, e.g. origin/dev."
+    required: false
+    default: ""
+  title:
+    description: "check: the pull request's title."
+    required: false
+    default: ""
+  from:
+    description: "preview, write: the version before (the `version` action's `from`)."
+    required: false
+    default: ""
+  to:
+    description: "preview, write: the version the release makes (its `to`); notes: the version to print."
+    required: false
+    default: ""
+  type:
+    description: "preview, write: the release's type (its `type`)."
+    required: false
+    default: ""
+
+outputs:
+  notes:
+    description: "preview, notes: the file the notes are in."
+    value: ${{ steps.run.outputs.notes }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        # The one place the tool's version is pinned.
+        CHANGE_TOOLS_VERSION: "0.1.0"
+        COMMAND: ${{ inputs.command }}
+        BASE: ${{ inputs.base }}
+        TITLE: ${{ inputs.title }}
+        FROM: ${{ inputs.from }}
+        TO: ${{ inputs.to }}
+        TYPE: ${{ inputs.type }}
+      run: |
+        set -euo pipefail
+        home="${RUNNER_TEMP}/change-tools-${CHANGE_TOOLS_VERSION}"
+        tool="${home}/node_modules/.bin/change-tools"
+        if [[ ! -x "$tool" ]]; then
+          if ! npm install --no-audit --no-fund --no-save --prefix "$home" "@beplus/change-tools@${CHANGE_TOOLS_VERSION}" > "${RUNNER_TEMP}/change-tools.log" 2>&1; then
+            cat "${RUNNER_TEMP}/change-tools.log"
+            echo "::error title=change-tools::Could not install @beplus/change-tools@${CHANGE_TOOLS_VERSION}; npm's output is above."
+            exit 1
+          fi
+        fi
+        notes="${RUNNER_TEMP}/release-notes.md"
+        case "$COMMAND" in
+          install) ;;
+          check) "$tool" check --base "$BASE" ${TITLE:+--title "$TITLE"} ;;
+          write) "$tool" write --from "$FROM" --to "$TO" --type "$TYPE" ;;
+          preview) "$tool" preview --from "$FROM" --to "$TO" --type "$TYPE" > "$notes"; echo "notes=$notes" >> "$GITHUB_OUTPUT" ;;
+          notes) "$tool" notes --version "$TO" > "$notes"; echo "notes=$notes" >> "$GITHUB_OUTPUT" ;;
+          *) echo "::error title=change-tools::Unknown command \"$COMMAND\"."; exit 2 ;;
+        esac
