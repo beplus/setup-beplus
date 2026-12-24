@@ -89,7 +89,8 @@ on:
           reaches it — so `secrets: inherit` (or nothing) is all a caller passes.
         required: false
 
-# The caller must grant all three: a called workflow can only narrow these.
+# The caller must grant all three: a called workflow can only narrow these. Each job names the ones it
+# uses, so only `diff` can mint the AWS role's token.
 permissions:
   id-token: write
   contents: read
@@ -101,6 +102,9 @@ jobs:
   plan:
     name: plan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # the PR gate
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       packages: ${{ steps.plan.outputs.packages }}
@@ -180,8 +184,11 @@ jobs:
   diff:
     name: ${{ matrix.package }} · ${{ matrix.env }}
     needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true') }}
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     # Claiming the environment is how the job reaches BE_NPM_TOKEN, which is an
     # environment secret. On GitHub Free it adds no gate; with Environment
     # protection rules it would make every diff wait for a reviewer, which is
@@ -190,8 +197,16 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      # Without a plan, one leg, which only fails.
+      matrix: ${{ fromJSON(needs.plan.result == 'success' && needs.plan.outputs.matrix || '{"include":[{"package":"plan","env":""}]}') }}
     steps:
+      # A check that could not decide whether to run fails: "skipped" would pass for a required check.
+      - name: The plan job failed
+        if: needs.plan.result != 'success'
+        run: |
+          echo "::error title=Plan::The plan job failed (its log says why), so nothing was compared."
+          exit 1
+
       # Kept from the estates' copies, where the composite was a LOCAL action
       # and the runner could not find its action.yml without a checkout. The
       # shared composite checks the repository out itself; this one stays so
@@ -215,9 +230,19 @@ jobs:
   comment:
     name: comment
     needs: [plan, diff]
-    if: always() && github.event_name == 'pull_request' && needs.plan.outputs.run == 'true'
+    if: always() && github.event_name == 'pull_request' && (needs.plan.result == 'failure' || (needs.plan.result == 'success' && needs.plan.outputs.run == 'true'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
+      # A check that could not decide whether to run fails: "skipped" would pass for a required check.
+      - name: The plan job failed
+        if: needs.plan.result != 'success'
+        run: |
+          echo "::error title=Plan::The plan job failed (its log says why), so nothing was compared."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0

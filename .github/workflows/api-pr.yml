@@ -227,7 +227,7 @@ jobs:
     name: models + generated code
     needs: plan
     # The PR gate's answer; without it, always. Skipped reports "skipped", never pending.
-    if: needs.plan.outputs.run == 'true'
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -238,6 +238,13 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
 
     steps:
+      # A check that could not decide whether to run fails: "skipped" would pass for a required check.
+      - name: The plan job failed
+        if: needs.plan.result != 'success'
+        run: |
+          echo "::error title=Plan::The plan job failed (its log says why), so nothing was checked."
+          exit 1
+
       - name: Refused by the PR gate
         if: needs.plan.outputs.refused == 'true'
         run: |

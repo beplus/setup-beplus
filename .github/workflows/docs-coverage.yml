@@ -92,17 +92,26 @@ jobs:
   coverage:
     name: Docs coverage
     needs: gate
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
       pull-requests: write
     steps:
+      # A check whose gate failed fails: "skipped" would pass for a required check.
+      - name: The PR gate failed
+        if: needs.gate.result == 'failure'
+        run: |
+          echo "::error title=PR gate::The PR gate failed (its job says why), so nothing was checked."
+          exit 1
+
       # The whole history: the gate reads the base's docs-coverage.json and diffs the change against it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # Nothing here pushes, and the pull request's own code runs below.
+          persist-credentials: false
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -113,7 +122,7 @@ jobs:
           BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
           BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}
         with:
-          BE_CLI_VERSION: ${{ vars.BE_CLI_VERSION || 'latest' }}
+          BE_CLI_VERSION: ${{ vars.BE_CLI_VERSION }}
           BE_NPM_AUTH: true
 
       - name: Install
