@@ -23,7 +23,7 @@ Composite GitHub Action that installs [@beplus/be](https://github.com/beplus/be)
 | Input | Required | Default | Description |
 |------|----------|---------|-------------|
 | `BE_CLI_VERSION` | No | empty | Version or channel of beplus CLI to install (passed to `be`). Empty installs the repository's pin (`be auto`), or `latest` with a warning when there is none. A value here wins over the pin. |
-| `BE_NPM_AUTH` | No | `false` | If `true`, runs `beplus npm auth` |
+| `BE_NPM_AUTH` | No | `false` | If `true`, runs `beplus npm auth`; fails the run when `BE_NPM_TARGET` or `BE_NPM_TOKEN` is empty |
 | `BE_NPM_CHECK` | No | empty | Package directories (space- or newline-separated, relative to the workspace) whose `@beplus` dependencies name the probe: ONE of them must come back from the registry as a real package (the token reached the job and was taken). Needs `npm` and `jq`. Empty: no check. |
 | `BE_CLI_PLUGINS` | No | empty | beplus CLI plugins to install after the CLI, each `<package>@<exact version>`, space- or newline-separated. A range, a tag, a path or no version fails the run. Needs `npm` and `jq`; a `@beplus` plugin needs `BE_NPM_AUTH`. See [Plugins](#plugins). |
 | `BE_PREFIX` | No | empty | Install prefix for beplus binaries. If empty, defaults to `$HOME/.beplus`. Must be writable. |
@@ -108,19 +108,18 @@ Required only when `BE_NPM_AUTH` is set to `"true"`:
 - `BE_NPM_TARGET` – npm target (registry / scope expected by `beplus npm auth`)
 - `BE_NPM_TOKEN` – token used for npm authentication
 
-`beplus npm auth` runs **only if**:
-- `BE_NPM_AUTH == "true"`
-- both `BE_NPM_TARGET` and `BE_NPM_TOKEN` are present
-
-Otherwise it is skipped, and says so in the log — which is not an error, and
-that is the trap below.
+With `BE_NPM_AUTH: true` and one of them empty, the run **fails** and names what is
+missing. It used to skip the auth with a line in the log; then nothing mapped
+`@beplus`, and an install outside a Rush workspace asked registry.npmjs.org for our
+packages, where anybody may hold the names. A job that installs nothing private
+leaves `BE_NPM_AUTH` off.
 
 ### The registry never says no
 
 npm.beplus.cloud answers a read it cannot authenticate with **HTTP 200 and a stub
-body** (`{"status":200,"message":"OK"}`), never 401. So a token that did not
-reach the job — an environment secret in a job that claims no environment, a
-fork's pull request — fails nothing here: `npm view` prints nothing and exits 0,
+body** (`{"status":200,"message":"OK"}`), never 401. So a token it refuses — an
+expired one, another environment's — fails nothing here (an empty one fails the
+auth, above): `npm view` prints nothing and exits 0,
 and pnpm fails minutes later with `ERR_PNPM_TARBALL_INTEGRITY`, then
 `ERR_PNPM_NO_VERSIONS`.
 
@@ -131,7 +130,7 @@ skipped, and an npm alias such as `"@beplus/docs-legacy": "npm:@beplus/docs@0.4.
 is asked for as the package after `npm:`) —
 through the registry Rush hands pnpm (`common/config/rush/.npmrc`), else npm's
 own — and fails the step unless it comes back as a real package, naming the
-cause: the stub (no token, or a refused one), or npm's own error. One request
+cause: the stub (a refused token), or npm's own error. One request
 is enough, because the stub answers every package alike; a dependency that is
 simply not published is left to the install to report (until 2.17.0 it asked
 for every dependency, a request apiece: about a minute in a large app).
@@ -241,11 +240,13 @@ this action read. The run stops rather than continue on a CLI nobody chose.
 
 ---
 
-### `BE_NPM_AUTH` appears to do nothing
+### "BE_NPM_TOKEN did not reach this job"
 
-This is expected unless:
-- `BE_NPM_AUTH` is set to `"true"`
-- `BE_NPM_TARGET` and `BE_NPM_TOKEN` are both set
+`BE_NPM_AUTH` is `"true"` and `BE_NPM_TARGET` or `BE_NPM_TOKEN` is empty:
+- the step does not pass it (`env:`, not `with:`);
+- it belongs to an environment the job does not claim (`environment:`), as in a stacked
+  pull request whose base branch is no environment;
+- the run is a fork's pull request, which gets no secret.
 
 ---
 

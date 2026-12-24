@@ -10,7 +10,9 @@ inputs:
     required: false
     default: ""
   BE_NPM_AUTH:
-    description: "Authenticate beplus.cloud NPM? (requires BE_NPM_TARGET and BE_NPM_TOKEN env vars)"
+    description: >-
+      Authenticate beplus.cloud NPM? Requires the BE_NPM_TARGET and BE_NPM_TOKEN env vars: with one of them empty the
+      run fails. A job that installs nothing private leaves this off.
     required: false
     default: "false"
   BE_NPM_CHECK:
@@ -200,17 +202,21 @@ runs:
       run: |
         set -euo pipefail
 
-        if [[ -n "${BE_NPM_TARGET:-}" ]] && \
-           [[ -n "${BE_NPM_TOKEN:-}" ]]; then
-          beplus npm auth
-        else
-          echo "Skipping beplus npm auth (BE_NPM_AUTH=${{ inputs.BE_NPM_AUTH }} because one of (BE_NPM_TARGET,BE_NPM_TOKEN) is missing."
+        # Never skipped: without the auth nothing maps @beplus, and an install after this step asks
+        # registry.npmjs.org for our packages, where anybody may hold the names.
+        missing=()
+        [[ -n "${BE_NPM_TARGET:-}" ]] || missing+=(BE_NPM_TARGET)
+        [[ -n "${BE_NPM_TOKEN:-}" ]] || missing+=(BE_NPM_TOKEN)
+        if [[ "${#missing[@]}" -gt 0 ]]; then
+          echo "::error title=beplus npm auth::${missing[*]} did not reach this job, so npm cannot read @beplus from its private registry. A repository or organization value reaches every job; an environment's only a job that claims that environment; a fork's pull request gets no secret. If this job installs nothing private, leave BE_NPM_AUTH off."
+          exit 1
         fi
+        beplus npm auth
 
     # ⚠️ THE REGISTRY NEVER SAYS NO. npm.beplus.cloud answers a read it cannot
     # authenticate with HTTP 200 and a stub body — {"status":200,"message":"OK"}
-    # — never 401, and the step above skips the auth (saying so in its log) when
-    # BE_NPM_TARGET or BE_NPM_TOKEN did not reach the job. `npm view` then prints
+    # — never 401: a token it refuses (expired, or another environment's) looks
+    # like one it takes, and `beplus npm auth` cannot tell. `npm view` then prints
     # nothing and exits 0; pnpm fails minutes later with ERR_PNPM_TARBALL_INTEGRITY,
     # then ERR_PNPM_NO_VERSIONS. So ask, through the registry the install will use,
     # for every @beplus package the named packages depend on, and fail here,
@@ -315,6 +321,16 @@ runs:
           fi
         done
         [ "$bad" -eq 0 ] || exit 1
+
+        # A @beplus plugin comes from the private registry, never from whoever holds the name on registry.npmjs.org.
+        # (`beplus plugin install` itself runs npm with --ignore-scripts.)
+        if [[ " ${specs[*]}" == *" @beplus/"* ]]; then
+          registry="$(npm config get @beplus:registry)"
+          if [[ ! "$registry" =~ ^https://[^[:space:]]+$ || "$registry" =~ ^https://registry\.(npmjs\.org|yarnpkg\.com)(/|$) ]]; then
+            echo "::error::BE_CLI_PLUGINS: npm maps @beplus to \"$registry\", not to a private registry, so no plugin was installed. Set BE_NPM_AUTH: true (with BE_NPM_TARGET and BE_NPM_TOKEN)."
+            exit 1
+          fi
+        fi
 
         for spec in "${specs[@]}"; do
           name="${spec%@*}"

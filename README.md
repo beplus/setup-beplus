@@ -78,7 +78,11 @@ package of a repository shares one version, and the highest type among the chang
 Runs [`@beplus/change-tools`](https://github.com/beplus/change) at the one version pinned in the action: `check` a pull
 request's change files, `preview` the release they make, `write` it into the repository's `CHANGELOG.md` and
 `CHANGELOG.json` (before `version`'s `apply`, which deletes the change files), or print a version's `notes`. A new
-version of the tool reaches every repository when `v2` moves.
+version of the tool reaches every repository when `v2` moves. It is installed with no install script, from the private
+registry npm maps `@beplus` to, with its peer `zod` at the version pinned beside it.
+
+### [`provisioning`](./provisioning/README.md)
+Installs beplus Provisioning at the version pinned in the action, then takes the AWS role and runs it.
 
 ### [`change-files`](./change-files/action.yml)
 Holds a pull request's change files to the rule. library-ci.yml runs it on every pull request (`none-check`, on by
@@ -114,6 +118,12 @@ until R2 renames them), then publishes under the dist-tag `<slug>`.
   with:
     userconfig: ${{ runner.temp }}/.npmrc-github
 ```
+
+### How these actions install
+
+With npm, an action here installs an exact version, with `--ignore-scripts`, and a `@beplus` package only from the
+private registry (never registry.npmjs.org: with nothing mapped, the run fails). One that takes AWS credentials makes
+its global installs first. `test/installs.sh` holds every `action.yml` to it, with no network.
 
 ### Reusable workflows
 

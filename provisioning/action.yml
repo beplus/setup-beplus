@@ -1,5 +1,5 @@
 name: "Setup beplus Provisioning"
-description: "Configure AWS credentials and install beplus Provisioning tools"
+description: "Install beplus Provisioning at a pinned version, configure AWS credentials and run it"
 inputs:
   AWS_REGION:
     description: "AWS region"
@@ -9,9 +9,11 @@ inputs:
     description: "AWS Account ID for OIDC role assumption"
     required: true
   BE_PROVISIONING_VERSION:
-    description: "Version of beplus Provisioning to install (default: latest)"
+    description: >-
+      Exact version of beplus Provisioning (and its plugins) to install, e.g. 0.327.0. A range or a tag fails the
+      run: CI does not float. Empty (the default) installs the version pinned in this action.
     required: false
-    default: "latest"
+    default: ""
   BE_PROVISIONING_PLUGIN_MOBILE_ENABLED:
     description: "Install @beplus/provisioning-plugin-mobile? (true, false, 1, 0, '1', '0')"
     required: false
@@ -20,6 +22,69 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Before the job has AWS credentials, so nothing an install runs or downloads ever holds the provisioning
+    # role. From the private registry `beplus npm auth` mapped @beplus to (the `cli` action with BE_NPM_AUTH), named
+    # on the command line: with no mapping npm would ask registry.npmjs.org for @beplus/provisioning, and run what
+    # whoever holds that scope there published.
+    - name: Install beplus Provisioning packages
+      shell: bash
+      env:
+        # The one place the version is pinned. bepluscloud/monorepo publishes it (packages/tools/provisioning).
+        PINNED_VERSION: "0.327.0"
+        INPUT_VERSION: ${{ inputs.BE_PROVISIONING_VERSION }}
+        PLUGIN_MOBILE_ENABLED: ${{ inputs.BE_PROVISIONING_PLUGIN_MOBILE_ENABLED }}
+      run: |
+        set -euo pipefail
+
+        version="${INPUT_VERSION:-$PINNED_VERSION}"
+        exact='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+        if [[ ! "$version" =~ $exact ]]; then
+          echo "::error title=beplus Provisioning::BE_PROVISIONING_VERSION \"$version\" is not an exact version (e.g. $PINNED_VERSION). A range or a tag would let this run change without a commit."
+          exit 1
+        fi
+
+        registry="$(npm config get @beplus:registry)"
+        if [[ ! "$registry" =~ ^https://[^[:space:]]+$ || "$registry" =~ ^https://registry\.(npmjs\.org|yarnpkg\.com)(/|$) ]]; then
+          echo "::error title=beplus Provisioning::npm maps @beplus to \"$registry\", not to a private registry, so nothing was installed. Run beplus/setup-beplus/cli with BE_NPM_AUTH: true (BE_NPM_TARGET and BE_NPM_TOKEN) before this action."
+          exit 1
+        fi
+
+        packages=("@beplus/provisioning@${version}")
+        mobile=false
+        if [[ "${PLUGIN_MOBILE_ENABLED}" =~ ^(true|1|"1")$ ]]; then
+          echo "beplus Provisioning Mobile plugin enabled"
+          mobile=true
+          packages+=("@beplus/provisioning-plugin-mobile@${version}")
+        else
+          echo "beplus Provisioning Mobile plugin disabled"
+        fi
+
+        # Every private scope the packages' own dependencies come from.
+        scopes=()
+        for scope in beplus beplus-sdk beplus-serverless bepluscloud bepluscloud-aws bepluscloud-integrations; do
+          scopes+=("--@${scope}:registry=${registry}")
+        done
+
+        echo "Installing: ${packages[*]} (from ${registry})"
+        npm install -g --ignore-scripts "${scopes[@]}" "${packages[@]}"
+
+        # The one install script beplus Provisioning needs: each @beplus-serverless Lambda is published without its
+        # bundle and makes it (`beplus i aws lambda bundle`) when it is installed. Only those packages' scripts run.
+        lambdas="$(find "$(npm root -g)/@beplus" -type d -path '*/node_modules/@beplus-serverless/*' -prune | sed 's#.*/node_modules/##' | sort -u)"
+        for lambda in $lambdas; do
+          echo "Bundling ${lambda}"
+          if npm rebuild -g --ignore-scripts=false "$lambda"; then continue; fi
+          # The mobile plugin is an optional dependency of beplus Provisioning: off, it stops nothing, as in an install.
+          if [[ "$lambda" == @beplus-serverless/mobile_* && "$mobile" == false ]]; then
+            echo "::warning title=beplus Provisioning::Could not bundle ${lambda}, which only the Mobile plugin (off here) deploys."
+            continue
+          fi
+          echo "::error title=beplus Provisioning::Could not bundle ${lambda}; npm's output is above."
+          exit 1
+        done
+
+        echo "beplus Provisioning packages installed"
+
     - name: Configure AWS credentials
       uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
       with:
@@ -30,30 +95,7 @@ runs:
       shell: bash
       run: aws sts get-caller-identity
 
-    - name: Install beplus Provisioning packages
-      shell: bash
-      env:
-        PLUGIN_MOBILE_ENABLED: ${{ inputs.BE_PROVISIONING_PLUGIN_MOBILE_ENABLED }}
-      run: |
-        set -euo pipefail
-
-        # Base packages to install
-        PACKAGES="@beplus/provisioning@${{ inputs.BE_PROVISIONING_VERSION }}"
-
-        # Check if mobile plugin should be installed
-        if [[ "${PLUGIN_MOBILE_ENABLED}" =~ ^(true|1|"1")$ ]]; then
-          echo "beplus Provisioning Mobile plugin enabled"
-          PACKAGES="${PACKAGES} @beplus/provisioning-plugin-mobile@${{ inputs.BE_PROVISIONING_VERSION }}"
-        else
-          echo "beplus Provisioning Mobile plugin disabled"
-        fi
-
-        echo "Installing: ${PACKAGES}"
-        npm install -g ${PACKAGES}
-
-        echo "beplus Provisioning packages installed"
-
-    - name: Install beplus Provisioning
+    - name: Run beplus Provisioning
       shell: bash
       run: |
         beplus-provision --version

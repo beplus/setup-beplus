@@ -43,6 +43,8 @@ runs:
       env:
         # The one place the tool's version is pinned.
         CHANGE_TOOLS_VERSION: "0.1.0"
+        # Its peer dependency, at the version beplus/change tests it with: npm would pick the newest zod 4 of the day.
+        ZOD_VERSION: "4.6.5"
         COMMAND: ${{ inputs.command }}
         BASE: ${{ inputs.base }}
         TITLE: ${{ inputs.title }}
@@ -54,7 +56,15 @@ runs:
         home="${RUNNER_TEMP}/change-tools-${CHANGE_TOOLS_VERSION}"
         tool="${home}/node_modules/.bin/change-tools"
         if [[ ! -x "$tool" ]]; then
-          if ! npm install --no-audit --no-fund --no-save --prefix "$home" "@beplus/change-tools@${CHANGE_TOOLS_VERSION}" > "${RUNNER_TEMP}/change-tools.log" 2>&1; then
+          # From the registry this job mapped @beplus to, never registry.npmjs.org, and with no install script: a
+          # release job holds the release's permissions here.
+          registry="$(npm config get @beplus:registry)"
+          if [[ ! "$registry" =~ ^https://[^[:space:]]+$ || "$registry" =~ ^https://registry\.(npmjs\.org|yarnpkg\.com)(/|$) ]]; then
+            echo "::error title=change-tools::npm maps @beplus to \"$registry\", not to a private registry, so @beplus/change-tools was not installed. Run beplus/setup-beplus/cli with BE_NPM_AUTH: true (BE_NPM_TARGET and BE_NPM_TOKEN) before this action."
+            exit 1
+          fi
+          if ! npm install --no-audit --no-fund --no-save --ignore-scripts "--@beplus:registry=${registry}" --prefix "$home" \
+            "@beplus/change-tools@${CHANGE_TOOLS_VERSION}" "zod@${ZOD_VERSION}" > "${RUNNER_TEMP}/change-tools.log" 2>&1; then
             cat "${RUNNER_TEMP}/change-tools.log"
             echo "::error title=change-tools::Could not install @beplus/change-tools@${CHANGE_TOOLS_VERSION}; npm's output is above."
             exit 1
