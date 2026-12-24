@@ -31,6 +31,13 @@ top never did.
   its branch, or on the branch of a draft that is. The checks a lower PR skips
   report "skipped", with the reason in the run's summary ("#681 is based on
   #680's branch…").
+  - **The PR above must hold this one's head commit.** The gate asks GitHub to compare the
+    two heads. A ready PR above that was not rebased onto a new commit of this one, or that
+    only names this branch as its base, tests none of it: then this PR runs its own checks,
+    and says so ("#681 is above #680 but does not hold its head…"). Rebase the stack to have
+    the top cover it. When GitHub does not answer, the checks run (PG-D6).
+  - **A release PR (`dev` into `main`) is in no stack.** The PRs into `dev` are not "above"
+    it, so it runs its own checks.
   - **A draft above covers nothing.** A draft runs nothing (PG-D1), so a PR whose
     only PRs above are drafts runs its own checks, and its summary says so
     ("Only drafts are above #885 (#886)…"). Before this rule, bepluscloud/ai#885
@@ -73,6 +80,11 @@ top never did.
   root branch (`dev`, `main`, `_versions/…`): the gate follows each PR's base down
   while an open PR has that branch as its head. Never from the PR's own base,
   which for the top of a stack is the PR below it.
+  - **A base branch is the floor.** `dev`, `stage`, `prod`, `main` (the `base-branches`
+    input), the repository's default branch and `pins-base` end the walk, whatever open PR
+    has one as its head: an open `dev` into `main` leaves every stack's root at `dev`, with
+    its environment and its prerelease pins check (PG-D8). `effort/<slug>` and `_versions/…`
+    are not floors: with an open PR from one, the root is that PR's base.
   - **The root is found, or the gate fails.** Callers run their jobs in the root's
     environment, and one that does not exist has no secrets: beplus/worker#28, 21 steps
     above `dev`, got the branch 20 steps down as its root, ran without the npm token, and
@@ -80,9 +92,9 @@ top never did.
     lookup fails, and otherwise stops with an error that says why. Only a caller without
     `pull-requests: read` gets the PR's own base as the root (PG-D6).
 - **PG-D5: Files every build reads run everything** (`always`): workflows,
-  `rush.json`, the root `package.json`, `beplus.estate.json`, Rush's config JSON
-  and `.npmrc`, and `common/scripts/`. The lockfile is not among them, because
-  Rush attributes it per project.
+  `rush.json`, the root `package.json`, `beplus.estate.json`, Rush's config JSON,
+  `.npmrc` and `.pnpmfile.cjs`, `common/autoinstallers/` and `common/scripts/`. The
+  lockfile is not among them, because Rush attributes it per project.
 - **PG-D6: It fails open.** If GitHub cannot be asked (the caller did not grant
   `pull-requests: read`), the root branch cannot be fetched, or git or Rush cannot
   answer, the checks run, with a warning saying why. The gate never stops a check it could not reason about. The exception is
@@ -101,7 +113,9 @@ top never did.
   pins it. Landing in `dev`, the pin must be the library's real `x.y.z`. So the gate's
   `pins` step refuses a stack whose root is `pins-base` (`dev`) while any
   `package.json` (none under `node_modules` or `common/temp`) or Rush's
-  `common-versions.json` pins a version whose prerelease id is an open project's slug.
+  `common-versions.json` or `pnpm-config.json` (`globalOverrides`) pins a version whose
+  prerelease id is an open project's slug, in any part of a range, or the dist-tag that is
+  the slug. A version that `.pnpmfile.cjs` sets is code, and is not read.
   - **"Open"** is the simplest rule that holds: an `effort/<id>` branch exists in
     **this** repository, or is the PR's own head. A project has its branch in every
     repository it works in (AR-D1), so a product pinning a project's prerelease is in
@@ -116,7 +130,7 @@ top never did.
     guards `dev`.
   - **Where it runs:** the stack's top (its tree holds every PR below it), never a
     draft or a PR the top covers. With no `projects` or `paths`, it checks out the
-    `package.json` files alone (sparse, depth 1). The step fails, so the gate's job
+    `package.json` files and the two Rush files alone (sparse, depth 1). The step fails, so the gate's job
     fails; library-ci.yml and app-ci.yml then fail their check job, so a required
     check never reads "skipped" for a refused PR. Off: `prerelease-pins: false`.
 

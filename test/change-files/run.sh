@@ -106,6 +106,13 @@ expect 'none for a deleted source file is refused' 1
 setup; change_file @beplus/lib none; echo 'export const b = 2;' >> packages/core/locked/src/index.ts; commit
 expect 'none for a package the PR does not touch' 0
 
+# git quotes a name that is not plain ASCII, or has a quote in it, unless it is asked not to (-z).
+setup; change_file @beplus/lib none; echo 'export const b = 2;' > packages/core/lib/src/příloha.ts; commit
+expect 'none for a source file with an accent in its name is refused' 1
+
+setup; change_file @beplus/lib none; echo 'export const b = 2;' > 'packages/core/lib/src/a"b.ts'; commit
+expect 'none for a source file with a quote in its name is refused' 1
+
 # The target shape: the types decide, so a lockstep package is held to them too.
 target() { echo '[{ "policyName": "together", "definitionName": "lockStepVersion", "version": "1.0.0" }]' > common/config/rush/version-policies.json; }
 setup; target; change_file @beplus/locked none; echo 'export const b = 2;' >> packages/core/locked/src/index.ts; commit

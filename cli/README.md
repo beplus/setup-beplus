@@ -23,7 +23,7 @@ Composite GitHub Action that installs [@beplus/be](https://github.com/beplus/be)
 | Input | Required | Default | Description |
 |------|----------|---------|-------------|
 | `BE_CLI_VERSION` | No | empty | Version or channel of beplus CLI to install (passed to `be`). Empty installs the repository's pin (`be auto`), or `latest` with a warning when there is none. A value here wins over the pin. |
-| `BE_NPM_AUTH` | No | `false` | If `true`, runs `beplus npm auth`; fails the run when `BE_NPM_TARGET` or `BE_NPM_TOKEN` is empty |
+| `BE_NPM_AUTH` | No | `false` | If `true`, runs `beplus npm auth`; with `BE_NPM_TARGET` or `BE_NPM_TOKEN` empty, warns and maps the private scopes with no token (see [below](#environment-variables-optional)) |
 | `BE_NPM_CHECK` | No | empty | Package directories (space- or newline-separated, relative to the workspace) whose `@beplus` dependencies name the probe: ONE of them must come back from the registry as a real package (the token reached the job and was taken). Needs `npm` and `jq`. Empty: no check. |
 | `BE_CLI_PLUGINS` | No | empty | beplus CLI plugins to install after the CLI, each `<package>@<exact version>`, space- or newline-separated. A range, a tag, a path or no version fails the run. Needs `npm` and `jq`; a `@beplus` plugin needs `BE_NPM_AUTH`. See [Plugins](#plugins). |
 | `BE_PREFIX` | No | empty | Install prefix for beplus binaries. If empty, defaults to `$HOME/.beplus`. Must be writable. |
@@ -108,19 +108,20 @@ Required only when `BE_NPM_AUTH` is set to `"true"`:
 - `BE_NPM_TARGET` – npm target (registry / scope expected by `beplus npm auth`)
 - `BE_NPM_TOKEN` – token used for npm authentication
 
-With `BE_NPM_AUTH: true` and one of them empty, the run **fails** and names what is
-missing. It used to skip the auth with a line in the log; then nothing mapped
-`@beplus`, and an install outside a Rush workspace asked registry.npmjs.org for our
-packages, where anybody may hold the names. A job that installs nothing private
-leaves `BE_NPM_AUTH` off.
+With `BE_NPM_AUTH: true` and one of them empty, the step warns, names what is
+missing, and points the private scopes at the private registry with no token. So a
+job that installs nothing private goes on, and an install of a private package fails.
+It used to leave the scopes unmapped, and an install outside a Rush workspace asked
+registry.npmjs.org for our packages, where anybody may hold the names. With a
+`@beplus` plugin in `BE_CLI_PLUGINS` the run fails here. A job that installs nothing
+private leaves `BE_NPM_AUTH` off.
 
 ### The registry never says no
 
 npm.beplus.cloud answers a read it cannot authenticate with **HTTP 200 and a stub
-body** (`{"status":200,"message":"OK"}`), never 401. So a token it refuses — an
-expired one, another environment's — fails nothing here (an empty one fails the
-auth, above): `npm view` prints nothing and exits 0,
-and pnpm fails minutes later with `ERR_PNPM_TARBALL_INTEGRITY`, then
+body** (`{"status":200,"message":"OK"}`), never 401. So a token it refuses (an
+expired one, another environment's), or none, fails nothing here: `npm view` prints
+nothing and exits 0, and pnpm fails minutes later with `ERR_PNPM_TARBALL_INTEGRITY`, then
 `ERR_PNPM_NO_VERSIONS`.
 
 `BE_NPM_CHECK` closes that gap. After the auth, it asks the registry for ONE
@@ -130,7 +131,7 @@ skipped, and an npm alias such as `"@beplus/docs-legacy": "npm:@beplus/docs@0.4.
 is asked for as the package after `npm:`) —
 through the registry Rush hands pnpm (`common/config/rush/.npmrc`), else npm's
 own — and fails the step unless it comes back as a real package, naming the
-cause: the stub (a refused token), or npm's own error. One request
+cause: the stub (no token, or a refused one), or npm's own error. One request
 is enough, because the stub answers every package alike; a dependency that is
 simply not published is left to the install to report (until 2.17.0 it asked
 for every dependency, a request apiece: about a minute in a large app).

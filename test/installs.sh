@@ -14,7 +14,8 @@ failed=0
 ok() { echo "  ✓ $1"; }
 bad() { echo "  ✗ $1"; [ -f "$work/out" ] && sed 's/^/      /' "$work/out"; failed=1; }
 
-mkdir -p "$work/bin"
+mkdir -p "$work/bin" "$work/home"
+npmrc="$work/home/.npmrc"
 cat > "$work/bin/npm" <<'NPM'
 #!/usr/bin/env bash
 echo "npm $*" >> "$CALLS"
@@ -53,13 +54,23 @@ private=MAPPED=https://npm.beplus.cloud/
 
 echo "cli: beplus npm auth"
 if run cli "beplus npm auth" BE_NPM_TARGET=beplus.cloud BE_NPM_TOKEN=x && asked '^beplus npm auth$'; then ok "a target and a token authenticate"; else bad "a target and a token did not authenticate"; fi
-for case in "BE_NPM_TOKEN|BE_NPM_TARGET=beplus.cloud|BE_NPM_TOKEN=" "BE_NPM_TARGET|BE_NPM_TOKEN=x|BE_NPM_TARGET=" "BE_NPM_TARGET BE_NPM_TOKEN|A=|B="; do
-  IFS='|' read -r missing one two <<< "$case"
-  if run cli "beplus npm auth" "$one" "$two"; then bad "an empty $missing passed"
+for case in "BE_NPM_TOKEN|BE_NPM_TARGET=example.com|BE_NPM_TOKEN=|example.com" "BE_NPM_TARGET|BE_NPM_TOKEN=x|BE_NPM_TARGET=|beplus.cloud" "BE_NPM_TARGET BE_NPM_TOKEN|A=|B=|beplus.cloud"; do
+  IFS='|' read -r missing one two host <<< "$case"
+  rm -f "$npmrc"
+  if ! run cli "beplus npm auth" "$one" "$two"; then bad "an empty $missing failed a job that may install nothing private"
   elif asked '^beplus'; then bad "an empty $missing still ran beplus npm auth"
-  elif grep -q "::error title=beplus npm auth::$missing did not reach" "$work/out"; then ok "an empty $missing fails, naming it"
+  elif ! grep -q "::warning title=beplus npm auth::$missing did not reach" "$work/out"; then bad "an empty $missing passed without saying so"
+  elif [ "$(grep -cE "^@beplus[a-z-]*:registry=https://npm\.$host/$" "$npmrc")" != 9 ]; then bad "an empty $missing left a private scope unmapped"
+  else ok "an empty $missing warns, and maps the private scopes to npm.$host with no token"; fi
+  if run cli "beplus npm auth" "$one" "$two" PLUGINS=$'other@1.0.0\n@beplus/cli-plugin-electron@0.1.0'; then bad "an empty $missing passed with a @beplus plugin to install"
+  elif grep -q "::error title=beplus npm auth::$missing did not reach" "$work/out"; then ok "and fails with a @beplus plugin to install"
   else bad "an empty $missing failed without saying so"; fi
 done
+printf 'fund=false\n@beplus:registry=https://mapped.example/' > "$npmrc"
+if run cli "beplus npm auth" && run cli "beplus npm auth" && [ "$(grep -c '^@beplus:registry=' "$npmrc")" = 1 ] && grep -qx '@beplus:registry=https://mapped.example/' "$npmrc" && [ "$(wc -l < "$npmrc" | tr -d ' ')" = 10 ]; then
+  ok "a scope already mapped stays as it is, and a second run adds nothing"
+else bad "$npmrc is not as it must be: $(cat "$npmrc")"; fi
+rm -f "$npmrc"
 
 echo "cli: Install beplus CLI plugins"
 for mapped in "" https://registry.npmjs.org/; do

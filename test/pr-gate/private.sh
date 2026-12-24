@@ -63,14 +63,14 @@ out="$work/out"
 fetch() { # <directory> <token>
   : > "$out"
   (cd "$1" && GITHUB_OUTPUT="$out" GITHUB_SERVER_URL="$server" TOKEN="$2" ROOT=dev HEAD_SHA="$head_sha" \
-    bash "$work/fetch.sh" > "$work/fetch.log" 2>&1)
+    bash -eo pipefail "$work/fetch.sh" > "$work/fetch.log" 2>&1)
 }
 decide() { # <directory> <paths>
   local fetched
   fetched="$(sed -n 's/^fetched=//p' "$out")"
   : > "$out"
   (cd "$1" && GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=false FETCHED="$fetched" ROOT=dev NUMBER=9 \
-    HEAD_SHA="$head_sha" PROJECTS="" PATHS="$2" ALWAYS="$always" bash "$work/decide.sh" > /dev/null 2>&1)
+    HEAD_SHA="$head_sha" PROJECTS="" PATHS="$2" ALWAYS="$always" bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1)
   sed -n 's/^run=//p' "$out"
 }
 

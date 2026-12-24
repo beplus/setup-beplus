@@ -14,11 +14,13 @@ Composite GitHub Action that installs beplus Provisioning at a pinned version, w
 The install comes first, so nothing it downloads or runs holds the provisioning role. It is held to:
 
 - **An exact version.** The one pinned in `action.yml` (`PINNED_VERSION`), or `BE_PROVISIONING_VERSION`; a range or a
-  tag fails the run. To move every repository to a newer one, change the pin here.
+  tag fails the run. A release of beplus Provisioning reaches nobody by itself: whoever releases it changes the pin
+  here, and the `v2` tag moves.
 - **The private registry.** npm must map `@beplus` to one, or the run fails before it installs anything. That mapping
   comes from the [`cli`](../cli/README.md) action with `BE_NPM_AUTH: true`, which this action needs before it.
 - **No install scripts**, but one: a `@beplus-serverless` Lambda is published without its bundle and makes it when it
-  is installed (`beplus i aws lambda bundle`), so those packages' scripts run, and no other's.
+  is installed (`beplus i aws lambda bundle`), so those packages' scripts run, and no other's. That command runs an
+  `npm install` of the Lambda's own dependencies, before the AWS credentials too.
 
 ---
 

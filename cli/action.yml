@@ -11,8 +11,9 @@ inputs:
     default: ""
   BE_NPM_AUTH:
     description: >-
-      Authenticate beplus.cloud NPM? Requires the BE_NPM_TARGET and BE_NPM_TOKEN env vars: with one of them empty the
-      run fails. A job that installs nothing private leaves this off.
+      Authenticate beplus.cloud NPM? Requires the BE_NPM_TARGET and BE_NPM_TOKEN env vars. With one of them empty the
+      step warns, and points the private scopes at the private registry with no token: a job that installs nothing
+      private goes on, and an install of a private package fails instead of asking registry.npmjs.org.
     required: false
     default: "false"
   BE_NPM_CHECK:
@@ -199,17 +200,31 @@ runs:
     - name: beplus npm auth
       if: ${{ inputs.BE_NPM_AUTH == 'true'}}
       shell: bash
+      env:
+        PLUGINS: ${{ inputs.BE_CLI_PLUGINS }}
       run: |
         set -euo pipefail
 
-        # Never skipped: without the auth nothing maps @beplus, and an install after this step asks
-        # registry.npmjs.org for our packages, where anybody may hold the names.
         missing=()
         [[ -n "${BE_NPM_TARGET:-}" ]] || missing+=(BE_NPM_TARGET)
         [[ -n "${BE_NPM_TOKEN:-}" ]] || missing+=(BE_NPM_TOKEN)
         if [[ "${#missing[@]}" -gt 0 ]]; then
-          echo "::error title=beplus npm auth::${missing[*]} did not reach this job, so npm cannot read @beplus from its private registry. A repository or organization value reaches every job; an environment's only a job that claims that environment; a fork's pull request gets no secret. If this job installs nothing private, leave BE_NPM_AUTH off."
-          exit 1
+          why="${missing[*]} did not reach this job, so npm cannot read @beplus from its private registry. A repository or organization value reaches every job; an environment's only a job that claims that environment; a fork's pull request gets no secret."
+          if [[ "$PLUGINS" == *@beplus/* ]]; then
+            echo "::error title=beplus npm auth::$why BE_CLI_PLUGINS names a @beplus plugin, so the run stops here."
+            exit 1
+          fi
+          # Not a failure by itself: some jobs install nothing private. But never left unmapped, or an install after
+          # this step asks registry.npmjs.org for our packages, where anybody may hold the names. The scopes are the
+          # ones `beplus npm auth` maps, and a scope this job mapped itself stays as it is.
+          registry="https://npm.${BE_NPM_TARGET:-beplus.cloud}/"
+          npmrc="$HOME/.npmrc"
+          if [[ -s "$npmrc" && -n "$(tail -c 1 "$npmrc")" ]]; then echo >> "$npmrc"; fi
+          for scope in beplus beplus-bootstrap beplus-serverless beplus-sdk bepluscloud bepluscloud-aws bepluscloud-modules bepluscloud-integrations bepluscloud-resources; do
+            if ! grep -qsE "^[[:space:]]*@${scope}:registry[[:space:]]*=" "$npmrc"; then echo "@${scope}:registry=${registry}" >> "$npmrc"; fi
+          done
+          echo "::warning title=beplus npm auth::$why The scope points there with no token, so installing a private package fails. If this job installs nothing private, set BE_NPM_AUTH: false."
+          exit 0
         fi
         beplus npm auth
 
