@@ -53,7 +53,8 @@ const lockStep = new Set(
 const projects = new Map((rush.projects ?? []).map((project) => [project.packageName, project]));
 
 const mergeBase = git('merge-base', base, 'HEAD').trim();
-const changed = git('diff', '--name-only', '--diff-filter=ACMRD', `${mergeBase}...HEAD`).split('\n').filter(Boolean);
+// -z: without it git quotes and escapes a name that is not plain ASCII, and it is under no package's folder then.
+const changed = git('diff', '--name-only', '-z', '--diff-filter=ACMRD', `${mergeBase}...HEAD`).split('\0').filter(Boolean);
 
 // A path inside a package that never reaches its consumers through the published tarball.
 const NOT_SHIPPED = [
