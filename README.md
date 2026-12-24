@@ -224,7 +224,8 @@ and stage and prod publish those same bytes — never a build of their own:
   moves back. Removing that tag needs `codeartifact:PutPackageMetadata` on the
   `npm-publishing` role; a tag a run could not remove goes on the next one. GitHub
   Packages is the one registry every environment shares, so its tags show how far a
-  version got.
+  version got. A project's prerelease (`x.y.z-<slug>.<n>`) is not one of the earlier
+  versions: it stays in dev.
 - **The repository's docs package goes the same way.** docs-pages.yml publishes
   its portal as `@<owner>/<site id>-docs` to GitHub Packages and dev's CodeArtifact,
   recording the commit it was built from (`gitHead`). A promotion carries the newest
@@ -244,6 +245,14 @@ and stage and prod publish those same bytes — never a build of their own:
   version. If something is merged to dev while it builds, the push is rejected and
   nothing is published; the run that merge started (queued behind this one) releases
   both.
+- **A version that is there already is compared, not only skipped.** A dev run that has
+  just cut a version and finds it in a registry with other content (by the registry's
+  sha512, else sha1) stops before the version commit: something else published it. A
+  re-run of a version commit warns instead, naming both hashes, because a rebuild may
+  come out different.
+- **No publishing credential beside the packages' code.** The AWS role, CodeArtifact's
+  token and the release App's token come after install, build, `after-version` and pack.
+  A build that needs one of them has to get it another way.
 - **Every version gets a changelog entry, a tag and a release.** In the target shape: one entry for the repository in
   its root `CHANGELOG.md` and `CHANGELOG.json`, the tag `v0.Y.Z` beside Rush's tag per package, and one GitHub
   pre-release with the notes, `CHANGELOG.json` and every tarball. In the others, one release per package, and Rush writes no
@@ -341,7 +350,8 @@ in the CLI — over `beplus.estate.json`'s `database` section:
 - **`db-drift-env.yml`** — nightly and on demand: `beplus db diff migrations
   <env>` for each environment, then each environment against the next, all
   aggregated so one drift does not hide another. Connection strings are the
-  secrets `BE_POSTGRES_URL_DEV` / `_STAGE` / `_PROD`, as before; there is no
+  secrets `BE_POSTGRES_URL_DEV` / `_STAGE` / `_PROD`, as before, and only the step
+  that connects has them, for the environments it compares; there is no
   database-read OIDC role in any account yet, nor a `db diff` through the tunnel,
   so it assumes no AWS role.
 
@@ -537,9 +547,12 @@ profile adopts.
 ```
 
 **`secret-scan`** (on unless turned off) runs gitleaks in a job of its own,
-`<caller job> / secrets`, gated like `checks`. It scans the commits the stack adds
-since it left its root (`dev`), so in a stack the top PR's run covers the PRs
-below it; a push scans the pushed commits. gitleaks is a pinned release, checked
+`<caller job> / secrets`. It scans the commits the stack adds since it left its root
+(`dev`), so in a stack the top PR's run covers the PRs below it. With `pr-gate`, a
+draft and a PR the top covers are not scanned, and a top PR is, also when it does not
+change the project. A pull request whose root is not found fails, never scans less. A
+push scans the pushed commits; one with no commit before it (a new branch, a force
+push) scans the head commit alone, with a warning. gitleaks is a pinned release, checked
 by its sha256, and its findings are redacted: each is an annotation with its rule,
 file, line, commit and fingerprint, never the value. A false positive (a test's
 fake key) is allowed on its line with a `gitleaks:allow` comment, or by its
@@ -586,7 +599,9 @@ pins these packages for its Products, and the desktop's Library reads them. The
 job runs in that GitHub environment and assumes the repository's npm-publishing
 role, the one its library releases use. Without a role it says so in the
 summary, and the site reaches the bucket all the same. `package: false` turns it off;
-`docs-build-version` picks the `@beplus/docs-build` that packs (`latest`).
+`docs-build-version` picks the `@beplus/docs-build` that packs, one exact version
+(the default is pinned in docs-pages.yml), installed without install scripts from the
+registry the job mapped `@beplus` to, before the job takes the publishing role.
 
 ⚠️ **The caller grants `packages: write`** to the job that calls docs-pages.yml,
 for GitHub Packages, as its publish workflow does. A caller that does not cannot

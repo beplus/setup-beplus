@@ -131,8 +131,9 @@ top never did.
   - **Where it runs:** the stack's top (its tree holds every PR below it), never a
     draft or a PR the top covers. With no `projects` or `paths`, it checks out the
     `package.json` files and the two Rush files alone (sparse, depth 1). The step fails, so the gate's job
-    fails; library-ci.yml and app-ci.yml then fail their check job, so a required
-    check never reads "skipped" for a refused PR. Off: `prerelease-pins: false`.
+    fails; every reusable workflow here then fails its check job, so a required
+    check never reads "skipped" for a refused PR, or for a gate or plan job that
+    failed any other way. Off: `prerelease-pins: false`.
 
 ## Rolling it out
 
