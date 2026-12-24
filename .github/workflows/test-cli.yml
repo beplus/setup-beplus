@@ -13,8 +13,9 @@
 # `be` itself comes from one commit of beplus/be, checked by its sha256 (cli/action.yml,
 # bepluscloud security CI-10); the `be-pin` job holds it to that.
 #
-# BE_NPM_AUTH with no token fails the run, before anything could ask
-# registry.npmjs.org for @beplus.
+# BE_NPM_AUTH with no token warns and maps the private scopes with no token, so
+# nothing asks registry.npmjs.org for @beplus. The run goes on: a job that installs
+# nothing private stays green.
 #
 # BE_NPM_CHECK: with a token the registry refuses, npm.beplus.cloud answers the
 # @beplus read with HTTP 200 and its stub body, so the check must fail the run —
@@ -86,10 +87,10 @@ jobs:
             dir: test/cli/pinned
             npm-check: test/cli/npm-check
             expect: failure
-          - case: npm auth without a token fails the run
+          - case: npm auth without a token goes on, with the private scopes mapped
             dir: test/cli/pinned
             npm-auth: "true"
-            expect: failure
+            expect: 2.10.0
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
