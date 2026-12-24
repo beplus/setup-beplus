@@ -35,7 +35,9 @@ top never did.
     two heads. A ready PR above that was not rebased onto a new commit of this one, or that
     only names this branch as its base, tests none of it: then this PR runs its own checks,
     and says so ("#681 is above #680 but does not hold its head…"). Rebase the stack to have
-    the top cover it. When GitHub does not answer, the checks run (PG-D6).
+    the top cover it, and push its branches together (one `git push` that names them all):
+    for a stack pushed branch by branch the gate asks once more, 20 seconds later, and no
+    longer. When GitHub does not answer, the checks run (PG-D6).
   - **A release PR (`dev` into `main`) is in no stack.** The PRs into `dev` are not "above"
     it, so it runs its own checks.
   - **A draft above covers nothing.** A draft runs nothing (PG-D1), so a PR whose
@@ -124,7 +126,7 @@ top never did.
     not asked: a package's name does not say which repository it lives in.
   - **`next` is never a project's**, and is not looked up: libraries still on
     `next.N` are untouched. `project-prerelease` refuses `next` (and `latest`, `dev`,
-    `stage`, `prod`, `catch-up`) as a slug.
+    `stage`, `prod`, `catch-up`, `alpha`, `beta`, `rc`, `canary`) as a slug.
   - **It fails closed**, unlike PG-D6: a pin whose project GitHub would not look up
     refuses the PR too. Only a prerelease pin reaches the lookup, and the gate
     guards `dev`.

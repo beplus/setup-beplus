@@ -113,6 +113,11 @@ rm -rf "$repo" && mkdir -p "$repo" && echo '{ "dependencies": { "a": "1.0.0" } }
 run "no prerelease pin: it passes" claude/x 0 FAIL_GH=1
 [[ -s "$CALLS" ]] && no "GitHub was asked" || ok "…without asking GitHub"
 
+# A slug project-prerelease refuses is no effort's here either.
+words() { sed -n "s/^const $1 = .*\[\(.*\)\].*/\1/p" "$2"; }
+reserved="$(words RESERVED "$here/../../project-prerelease/prerelease.mjs")"
+[[ -n "$reserved" && "$(words NOT_AN_EFFORT "$script")" == "$reserved" ]] && ok "the reserved slugs are project-prerelease's" || no "reserved: $reserved, here: $(words NOT_AN_EFFORT "$script")"
+
 # The sparse checkout has every file the script reads.
 sparse="$(yq '.runs.steps[] | select(.name == "Fetch the pins") | .with.sparse-checkout' "$action")"
 [[ "$sparse" == *common-versions.json* && "$sparse" == *pnpm-config.json* && "$sparse" == *'**/package.json'* ]] && ok "the checkout brings every file the script reads" || no "sparse: $sparse"

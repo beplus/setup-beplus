@@ -109,7 +109,7 @@ grep -q -- '--userconfig /tmp/npmrc-gh' "$REGISTRY/calls" && ok "the registry is
 
 # 5. Slugs it refuses, and a registry it cannot ask.
 repo
-for bad in "" Review "a b" "-x" "x-" latest next dev catch-up 2026 v2 "$(printf 'x%.0s' {1..41})"; do
+for bad in "" Review "a b" "-x" "x-" latest next dev catch-up alpha beta rc canary 2026 v2 "$(printf 'x%.0s' {1..41})"; do
   if node "$script" --slug "$bad" > /dev/null 2>&1; then no "the slug \"$bad\" was taken"; else ok "the slug \"$bad\" is refused"; fi
 done
 [[ "$(version packages/c)" == 0.3.9 ]] && ok "a refused slug writes nothing" || no "a refused slug wrote"

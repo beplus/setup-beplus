@@ -32,7 +32,7 @@ const readJsonc = (file) => {
 };
 
 /** Dist-tags no effort has: project-prerelease refuses them as a slug. */
-const NOT_AN_EFFORT = new Set(['latest', 'dev', 'stage', 'prod', 'next', 'catch-up']);
+const NOT_AN_EFFORT = new Set(['latest', 'dev', 'stage', 'prod', 'next', 'catch-up', 'alpha', 'beta', 'rc', 'canary']);
 
 /** The prerelease ids of a version spec: none when it pins no prerelease. */
 function prereleaseIds(spec) {
