@@ -190,33 +190,41 @@ runs:
         # A fork's branch is never another PR's base here. A PR that merges a base branch on (dev
         # into main) has every PR into that branch "above" it: they are other stacks.
         if [[ "$STACK" == top-only && "$HEAD_REPO" == "$REPO" ]] && ! is_base "$HEAD_REF"; then
-          level=("$HEAD_REF") seen=" $HEAD_REF " ready="" drafts="" behind="" unsure="" failed="" depth=0
-          while [[ ${#level[@]} -gt 0 && $depth -lt $max ]]; do
-            depth=$((depth + 1)) next=() these=""
-            for ref in "${level[@]}"; do
-              if ! prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$ref" -f per_page=20 \
-                --jq '.[] | select(.head.repo.full_name == "'"$REPO"'") | "\(.number) \(.draft) \(.head.sha) \(.head.ref)"' 2>/tmp/pr-gate.err)"; then
-                failed=1; break 2
-              fi
-              while read -r n draft sha head; do
-                [[ -n "$n" ]] || continue
-                if [[ "$draft" != true ]]; then
-                  # `|| held=$?`: GitHub runs the step with -e, and 1 and 2 are answers here.
-                  held=0; holds "$sha" || held=$?
-                  case "$held" in
-                    0) ready+="${ready:+, }#$n" ;;
-                    1) behind+="${behind:+, }#$n" ;;
-                    *) unsure+="${unsure:+, }#$n" ;;
-                  esac
-                else
-                  these+="${these:+, }#$n"
-                  [[ "$seen" == *" $head "* ]] || { seen+="$head "; next+=("$head"); }
+          # A stack pushed branch by branch, bottom first, starts this run before the PR above has its new
+          # head. So a PR above that does not hold this one is asked for once more, a little later: a whole
+          # run of the checks for each lower PR costs far more than the wait.
+          for look in 1 2; do
+            level=("$HEAD_REF") seen=" $HEAD_REF " ready="" drafts="" behind="" unsure="" failed="" depth=0
+            while [[ ${#level[@]} -gt 0 && $depth -lt $max ]]; do
+              depth=$((depth + 1)) next=() these=""
+              for ref in "${level[@]}"; do
+                if ! prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$ref" -f per_page=20 \
+                  --jq '.[] | select(.head.repo.full_name == "'"$REPO"'") | "\(.number) \(.draft) \(.head.sha) \(.head.ref)"' 2>/tmp/pr-gate.err)"; then
+                  failed=1; break 2
                 fi
-              done <<< "$prs"
+                while read -r n draft sha head; do
+                  [[ -n "$n" ]] || continue
+                  if [[ "$draft" != true ]]; then
+                    # `|| held=$?`: GitHub runs the step with -e, and 1 and 2 are answers here.
+                    held=0; holds "$sha" || held=$?
+                    case "$held" in
+                      0) ready+="${ready:+, }#$n" ;;
+                      1) behind+="${behind:+, }#$n" ;;
+                      *) unsure+="${unsure:+, }#$n" ;;
+                    esac
+                  else
+                    these+="${these:+, }#$n"
+                    [[ "$seen" == *" $head "* ]] || { seen+="$head "; next+=("$head"); }
+                  fi
+                done <<< "$prs"
+              done
+              [[ -n "$ready$behind$unsure" ]] && break
+              drafts+="${drafts:+${these:+, }}$these"
+              level=(${next[@]+"${next[@]}"})
             done
-            [[ -n "$ready$behind$unsure" ]] && break
-            drafts+="${drafts:+${these:+, }}$these"
-            level=(${next[@]+"${next[@]}"})
+            [[ $look -eq 1 && -z "$failed" && -z "$ready" && -n "$behind" ]] || break
+            echo "$behind is above #$NUMBER but does not hold its head ${HEAD_SHA:0:8} yet; asking again in ${SETTLE_SECONDS:-20}s."
+            sleep "${SETTLE_SECONDS:-20}"
           done
 
           if [[ -n "$failed" ]]; then

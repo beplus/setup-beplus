@@ -19,7 +19,8 @@ always="$(yq '.inputs.always.default' "$action")"
 # whose head is <h>, from $work/prs (number base head repo [draft] per line; draft defaults to
 # false). FAIL_GH makes it fail; FAIL_HEAD=<h> fails every lookup of <h>, and with
 # FAIL_ONCE=<file> only the first. A PR's head commit is `sha-<h>`, and `compare/<a>...<b>` answers
-# "ahead" (b holds a), or "diverged" when $BEHIND names b's branch, or fails with FAIL_COMPARE.
+# "ahead" (b holds a), or "diverged" when $BEHIND names b's branch (with BEHIND_ONCE=<file>, only the first time), or
+# fails with FAIL_COMPARE.
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" << 'EOF'
 #!/usr/bin/env bash
@@ -39,7 +40,10 @@ if [[ -n "${FAIL_HEAD:-}" && "$head" == "$FAIL_HEAD" ]] && { [[ -z "${FAIL_ONCE:
 fi
 if [[ -n "$compare" ]]; then
   [[ -z "${FAIL_COMPARE:-}" ]] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
-  status=ahead; [[ " ${BEHIND:-} " == *" $compare "* ]] && status=diverged
+  status=ahead
+  if [[ " ${BEHIND:-} " == *" $compare "* && ! -e "${BEHIND_ONCE:-/nonexistent}" ]]; then
+    status=diverged; [[ -z "${BEHIND_ONCE:-}" ]] || touch "$BEHIND_ONCE"
+  fi
   printf '{"status":"%s"}' "$status" | jq -r "$jq"; exit
 fi
 json="["
@@ -59,6 +63,8 @@ export PATH="$work/bin:$PATH" PRS="$work/prs"
 # What the action hands the step: `base-branches`, `pins-base` and the repository's default branch.
 bases="$(yq '.inputs.base-branches.default + " " + .inputs.pins-base.default' "$action") trunk"
 export BASES="$bases"
+# The wait before a PR above that does not hold this one is asked for again.
+export SETTLE_SECONDS=0
 # The steps run as GitHub runs `shell: bash`: with -e and pipefail.
 
 failures=0
@@ -133,6 +139,8 @@ BEHIND=c stack "a PR whose new commit the top does not hold runs its own checks"
 expect "…and names the one above" behind "#3" "$work/out"
 BEHIND=t stack "the same past a draft" false r dev false dev
 expect "…and names it" behind "#11" "$work/out"
+BEHIND=c BEHIND_ONCE="$work/behind-once" stack "a stack pushed bottom first: the top holds it when asked again" false b a true false
+[[ -e "$work/behind-once" ]] || { echo "✗ …the top was never behind"; failures=$((failures + 1)); }
 BEHIND=b stack "a PR two below: the ready one on it decides" false a dev false dev
 FAIL_COMPARE=1 stack "GitHub not saying whether the top holds it fails open" false b a false dev
 expect "…and is no PR's \"behind\"" behind "" "$work/out"
@@ -196,6 +204,14 @@ stack "…and a lone PR's" false x dev false dev
 stack "an open stage -> prod leaves a hotfix's root at stage" false hotfix stage false stage
 stack "the repository's default branch is a floor too" false z trunk false trunk
 stack "the release PR itself runs: the PRs into dev are not above it" false dev main false main
+cat >> "$PRS" << 'EOF'
+8 _versions/v2.53.0 feature o/r
+9 _versions/v2.54.0 other o/r
+10 main _versions/v2.54.0 o/r
+EOF
+stack "a PR into a release branch: that branch is its root" false feature _versions/v2.53.0 false _versions/v2.53.0
+stack "…and with the release branch's own PR open, that one's base" false other _versions/v2.54.0 false main
+stack "the release branch's PR is covered by a ready one that holds its head" false _versions/v2.54.0 main true false
 BASES="dev trunk" stack "a caller's own base branches decide" false hotfix stage false prod
 
 # Decide: a repository whose dev has one commit, and a stack two commits ahead of it.
@@ -247,10 +263,11 @@ head_sha="$(git -C "$repo" rev-parse HEAD)"
 decide "a changed file with an accent in its name matches its glob" "" "packages/data/*" true
 has "…and the reason names it" reason "2026é.sql" "$out"
 git -C "$repo" checkout -q -b quoted dev
-echo a > "$repo/docs/a \"b\".md"; echo a > "$repo/docs/x"$'\n'"run=false"
+echo a > "$repo/docs/a \"b\".md"; echo a > "$repo/docs/a"$'\t'"b.md"; echo a > "$repo/docs/x"$'\n'"run=false"
 git -C "$repo" add -A && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m quotes
 head_sha="$(git -C "$repo" rev-parse HEAD)"
 decide "a changed file with a quote in its name does too" "" 'docs/a "b".md' true
+decide "…and one with a tab" "" $'docs/a\tb.md' true
 decide "a line break in a name writes no second answer" "" "docs/x*" true
 [[ "$(grep -c '^run=' "$out")" == 1 ]] && echo "✓ …one run= line" || { echo "✗ …$(grep -c '^run=' "$out") run= lines"; failures=$((failures + 1)); }
 
