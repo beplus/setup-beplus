@@ -231,10 +231,8 @@ jobs:
     environment: ${{ inputs.github-environment }}
     timeout-minutes: 20
 
+    # No connection string here: only the step that connects has them, never the install or the build.
     env:
-      BE_POSTGRES_URL_DEV: ${{ secrets.BE_POSTGRES_URL_DEV }}
-      BE_POSTGRES_URL_STAGE: ${{ secrets.BE_POSTGRES_URL_STAGE }}
-      BE_POSTGRES_URL_PROD: ${{ secrets.BE_POSTGRES_URL_PROD }}
       # A pinned pg16 client via docker. WHICH image is the repository's:
       # beplus.estate.json → database.dumpImage, else @beplus/database-tools' pin
       # (pgvector/pgvector:pg16) — so it is not written here.
@@ -277,11 +275,14 @@ jobs:
 
       # Every environment's connection string, or nothing runs: a missing one is
       # a failure, never "no drift". The message names all of them, as the
-      # copies' did.
+      # copies' did. This step learns only whether each is set.
       - name: Guard — secrets present
         id: guard
         env:
           ENVIRONMENTS: ${{ needs.plan.outputs.environments }}
+          BE_POSTGRES_URL_DEV: ${{ secrets.BE_POSTGRES_URL_DEV != '' && 'set' || '' }}
+          BE_POSTGRES_URL_STAGE: ${{ secrets.BE_POSTGRES_URL_STAGE != '' && 'set' || '' }}
+          BE_POSTGRES_URL_PROD: ${{ secrets.BE_POSTGRES_URL_PROD != '' && 'set' || '' }}
         run: |
           missing=0
           names=""
@@ -297,7 +298,9 @@ jobs:
 
       # `beplus db diff` needs the repository's @beplus/database-tools installed.
       - name: Rush install
-        run: node common/scripts/install-run-rush.js install --to ${{ needs.plan.outputs.project }}
+        env:
+          PROJECT: ${{ needs.plan.outputs.project }}
+        run: node common/scripts/install-run-rush.js install --to "$PROJECT"
 
       # ⚠️ AND BUILT. From @beplus/cli-plugin-database 0.1.7 (with
       # @beplus/database-tools 0.1.7), `beplus db diff` passes the repository's
@@ -309,7 +312,9 @@ jobs:
       # tools the build is merely unused. MRKIT's copy always built.
       - name: Rush build
         id: build
-        run: node common/scripts/install-run-rush.js build --to ${{ needs.plan.outputs.project }}
+        env:
+          PROJECT: ${{ needs.plan.outputs.project }}
+        run: node common/scripts/install-run-rush.js build --to "$PROJECT"
 
       # Run every comparison and aggregate, so one failure doesn't hide the others.
       # migrations = committed drizzle/schema.sql (canonical "what migrations produce");
@@ -320,6 +325,10 @@ jobs:
         env:
           ENVIRONMENTS: ${{ needs.plan.outputs.environments }}
           SUMMARY: ${{ needs.plan.outputs.summary }}
+          # Only the environments this run compares.
+          BE_POSTGRES_URL_DEV: ${{ contains(format(' {0} ', needs.plan.outputs.environments), ' dev ') && secrets.BE_POSTGRES_URL_DEV || '' }}
+          BE_POSTGRES_URL_STAGE: ${{ contains(format(' {0} ', needs.plan.outputs.environments), ' stage ') && secrets.BE_POSTGRES_URL_STAGE || '' }}
+          BE_POSTGRES_URL_PROD: ${{ contains(format(' {0} ', needs.plan.outputs.environments), ' prod ') && secrets.BE_POSTGRES_URL_PROD || '' }}
         run: |
           set +e
           rc=0
