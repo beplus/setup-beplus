@@ -13,10 +13,11 @@ description: >-
 #      PRs ready.
 #   2. Only the top PR of a stack runs. Its head holds every change of the PRs below it,
 #      and a stack merges in one go (`gh stack merge`), so dev ends at the top's tree. A
-#      PR skips only when a READY PR is above it: based on its branch, or on a draft's
-#      that is (a ready PR above a draft above it). A draft runs nothing, so drafts
-#      alone above a PR leave it to run its own checks. A PR that leaves the stack has
-#      nothing above it, so its next run is its own.
+#      PR skips only when a READY PR is above it, based on its branch, or on a draft's
+#      that is (a ready PR above a draft above it), AND that PR's head holds this one's
+#      head commit: one that was not rebased onto it tests none of its new commits. A
+#      draft runs nothing, so drafts alone above a PR leave it to run its own checks. A PR
+#      that leaves the stack has nothing above it, so its next run is its own.
 #   3. Only what the stack changes. With `projects`, Rush's own `--impacted-by` over the
 #      stack's whole diff (from where it left its root branch, never from the PR's own
 #      base, which for the top of a stack is the PR below) says whether any of them is
@@ -72,6 +73,8 @@ inputs:
       beplus.estate.json
       common/config/rush/*.json
       common/config/rush/.npmrc*
+      common/config/rush/.pnpmfile.cjs
+      common/autoinstallers/*
       common/scripts/*
   node-version:
     description: >-
@@ -91,8 +94,15 @@ inputs:
     description: "The branch the pin check guards: a stack whose root is this one (`dev`)."
     required: false
     default: dev
+  base-branches:
+    description: >-
+      The branches a stack ends at, space- or newline-separated. The repository's default branch
+      and `pins-base` always count too. An open pull request that merges one of them on (dev into
+      main) is a release, not a part of the stacks that leave from it.
+    required: false
+    default: dev stage prod main
   github-token:
-    description: "A token that reads the repository's pull requests (`pull-requests: read`)."
+    description: "A token that reads the repository's pull requests and commits (`pull-requests: read`, `contents: read`)."
     required: false
     default: ${{ github.token }}
 
@@ -103,6 +113,11 @@ outputs:
   reason:
     description: "Why, in a sentence."
     value: ${{ steps.decide.outputs.reason }}
+  top:
+    description: >-
+      `true` for a ready pull request that nothing above it covers, whether or not `projects` or
+      `paths` then skip it: for a check that must read every stack (a secret scan).
+    value: ${{ steps.stack.outputs.decided == 'false' }}
   root:
     description: "The branch the stack leaves from (`dev`, `main`, `_versions/…`), on a pull request."
     value: ${{ steps.stack.outputs.root }}
@@ -125,9 +140,11 @@ runs:
         DRAFT: ${{ github.event.pull_request.draft }}
         NUMBER: ${{ github.event.pull_request.number }}
         HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         BASE_REF: ${{ github.event.pull_request.base.ref }}
         STACK: ${{ inputs.stack }}
+        BASES: ${{ inputs.base-branches }} ${{ inputs.pins-base }} ${{ github.event.repository.default_branch }}
       run: |
         set -uo pipefail
         out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
@@ -148,30 +165,56 @@ runs:
         # How many PRs the walks below follow, up and down: far above any real stack, only a stop.
         max=100
 
+        # The branches stacks leave from (`base-branches`, `pins-base`, the default branch). None of
+        # them is ever a part of a stack, whatever open PR has it as its head.
+        read -r -a bases <<< "${BASES//$'\n'/ }"
+        is_base() {
+          local base
+          for base in "${bases[@]}"; do [[ "$1" == "$base" ]] && return 0; done
+          return 1
+        }
+        # 0: the commit $1 holds this PR's head, so its checks test it too. 1: it does not. 2: GitHub
+        # could not say.
+        holds() {
+          local status
+          [[ "$1" != "$HEAD_SHA" ]] || return 0
+          status="$(gh api -X GET "repos/$REPO/compare/$HEAD_SHA...$1" -f per_page=1 --jq .status 2>/tmp/pr-gate.err)" || return 2
+          [[ "$status" == ahead || "$status" == identical ]]
+        }
+
         # Only a READY PR above covers this one: a draft runs nothing, so a draft above covers
         # nothing. Walk up past drafts: a ready PR above a draft above this one is the stack's
-        # top and covers it. Drafts alone above: this PR runs its own checks.
-        # A fork's branch is never another PR's base here.
-        if [[ "$STACK" == top-only && "$HEAD_REPO" == "$REPO" ]]; then
-          level=("$HEAD_REF") seen=" $HEAD_REF " ready="" drafts="" failed="" depth=0
+        # top and covers it, when its head holds this PR's head. A ready PR above that does not (this
+        # PR was pushed after it, or it only names this branch as its base) covers nothing either.
+        # Drafts alone above: this PR runs its own checks.
+        # A fork's branch is never another PR's base here. A PR that merges a base branch on (dev
+        # into main) has every PR into that branch "above" it: they are other stacks.
+        if [[ "$STACK" == top-only && "$HEAD_REPO" == "$REPO" ]] && ! is_base "$HEAD_REF"; then
+          level=("$HEAD_REF") seen=" $HEAD_REF " ready="" drafts="" behind="" unsure="" failed="" depth=0
           while [[ ${#level[@]} -gt 0 && $depth -lt $max ]]; do
             depth=$((depth + 1)) next=() these=""
             for ref in "${level[@]}"; do
               if ! prs="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$ref" -f per_page=20 \
-                --jq '.[] | select(.head.repo.full_name == "'"$REPO"'") | "\(.number) \(.draft) \(.head.ref)"' 2>/tmp/pr-gate.err)"; then
+                --jq '.[] | select(.head.repo.full_name == "'"$REPO"'") | "\(.number) \(.draft) \(.head.sha) \(.head.ref)"' 2>/tmp/pr-gate.err)"; then
                 failed=1; break 2
               fi
-              while read -r n draft head; do
+              while read -r n draft sha head; do
                 [[ -n "$n" ]] || continue
                 if [[ "$draft" != true ]]; then
-                  ready+="${ready:+, }#$n"
+                  # `|| held=$?`: GitHub runs the step with -e, and 1 and 2 are answers here.
+                  held=0; holds "$sha" || held=$?
+                  case "$held" in
+                    0) ready+="${ready:+, }#$n" ;;
+                    1) behind+="${behind:+, }#$n" ;;
+                    *) unsure+="${unsure:+, }#$n" ;;
+                  esac
                 else
                   these+="${these:+, }#$n"
                   [[ "$seen" == *" $head "* ]] || { seen+="$head "; next+=("$head"); }
                 fi
               done <<< "$prs"
             done
-            [[ -n "$ready" ]] && break
+            [[ -n "$ready$behind$unsure" ]] && break
             drafts+="${drafts:+${these:+, }}$these"
             level=(${next[@]+"${next[@]}"})
           done
@@ -186,6 +229,11 @@ runs:
             out decided true; out run false
             out reason "$ready (ready) is above #$NUMBER in its stack, past the draft $drafts, and the top PR's run covers this one."
             exit 0
+          elif [[ -n "$unsure" ]]; then
+            echo "::warning title=PR gate::Could not tell whether $unsure, above #$NUMBER, holds its head ${HEAD_SHA:0:8} ($(head -c 200 /tmp/pr-gate.err)); the checks run. Give the workflow \`contents: read\`."
+          elif [[ -n "$behind" ]]; then
+            echo "::notice title=PR gate::$behind is above #$NUMBER but does not hold its head ${HEAD_SHA:0:8}, so its run does not test #$NUMBER, which runs its own checks. Rebase the stack to have the top cover it."
+            out behind "$behind"
           elif [[ -n "$drafts" ]]; then
             # The case that let bepluscloud/ai#885 merge untested: draft #886 sat above it.
             echo "::notice title=PR gate::Only drafts are above #$NUMBER ($drafts). A draft runs nothing, so #$NUMBER runs its own checks."
@@ -198,8 +246,9 @@ runs:
         # on as the root: a job in an environment that does not exist runs with no secrets, and
         # fails far from the cause (beplus/worker#28, 21 PRs above dev under the old limit of 20).
         # Only a refused permission on the first lookup is PG-D6: the PR's own base stands then.
+        # A base branch is the floor: an open dev -> main moves no stack's root from dev to main.
         root="$BASE_REF" walked=" $BASE_REF " steps=0
-        while :; do
+        while ! is_base "$root"; do
           below="" asked="" refused=""
           for try in 1 2 3; do
             if below="$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$root" -f per_page=1 --jq '.[0].base.ref // empty' 2>/tmp/pr-gate.err)"; then
@@ -262,6 +311,7 @@ runs:
         sparse-checkout: |
           **/package.json
           common/config/rush/common-versions.json
+          common/config/rush/pnpm-config.json
         sparse-checkout-cone-mode: false
         persist-credentials: false
 
@@ -364,6 +414,7 @@ runs:
         REASON: ${{ steps.stack.outputs.reason }}
         ROOT: ${{ steps.stack.outputs.root }}
         DRAFTS: ${{ steps.stack.outputs.drafts }}
+        BEHIND: ${{ steps.stack.outputs.behind }}
         FETCHED: ${{ steps.fetch.outputs.fetched }}
         NUMBER: ${{ github.event.pull_request.number }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -373,15 +424,18 @@ runs:
       run: |
         set -uo pipefail
         decide() {
+          # One line: a reason names a file of the PR's, and a file's name may hold a line break.
+          local reason="${2//[$'\r\n']/ }"
           echo "run=$1" >> "$GITHUB_OUTPUT"
-          echo "reason=$2" >> "$GITHUB_OUTPUT"
-          if [[ "$1" == true ]]; then echo "▶ $2"; else echo "⏭ $2"; fi
-          { echo "### PR gate: $([[ "$1" == true ]] && echo runs || echo skipped)"; echo; echo "$2"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          if [[ "$1" == true ]]; then echo "▶ $reason"; else echo "⏭ $reason"; fi
+          { echo "### PR gate: $([[ "$1" == true ]] && echo runs || echo skipped)"; echo; echo "$reason"; } >> "$GITHUB_STEP_SUMMARY"
           exit 0
         }
         [[ "$DECIDED" == true ]] && decide "$RUN" "$REASON"
         if [[ -z "$PROJECTS" && -z "$PATHS" ]]; then
           [[ -n "${DRAFTS:-}" ]] && decide true "Only drafts are above #$NUMBER ($DRAFTS), and a draft runs nothing: #$NUMBER runs its own checks."
+          [[ -n "${BEHIND:-}" ]] && decide true "$BEHIND is above #$NUMBER but does not hold its head ${HEAD_SHA:0:8}: #$NUMBER runs its own checks."
           decide true "#$NUMBER is the top of its stack (or alone): it runs."
         fi
 
@@ -390,13 +444,14 @@ runs:
         fi
         fork="$(git merge-base "$HEAD_SHA" "origin/$ROOT")" || decide true "#$NUMBER shares no history with $ROOT, so it runs."
         # A moved file is both its paths, and naming them reads no blob. An answer git could not give
-        # is never "nothing changed".
-        names="$(git diff --no-renames --name-only "$fork" "$HEAD_SHA")" || {
+        # is never "nothing changed". -z: without it git writes a name that is not plain ASCII, or has a
+        # quote in it, quoted and escaped, and no glob matches that.
+        names="$(mktemp)"
+        git diff --no-renames --name-only -z "$fork" "$HEAD_SHA" > "$names" || {
           echo "::warning title=PR gate::git could not say what the stack changes; the checks run."
           decide true "#$NUMBER: git could not say what it changes since $ROOT, so it runs."
         }
-        changed=()
-        [[ -z "$names" ]] || mapfile -t changed <<< "$names"
+        mapfile -d '' -t changed < "$names"
         echo "The stack changes ${#changed[@]} file(s) since it left $ROOT at ${fork:0:8}."
 
         # Globs, one per line; `*` crosses `/` in [[ == ]].
