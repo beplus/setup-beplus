@@ -205,6 +205,8 @@ jobs:
       refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
       # The branch the stack leaves from (`secrets` scans from where it left it).
       root: ${{ steps.gate.outputs.root }}
+      # A ready PR nothing above covers: `secrets` scans it whatever `project` or `gate-paths` say.
+      top: ${{ steps.gate.outputs.top }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -333,8 +335,9 @@ jobs:
   checks:
     name: checks
     needs: plan
-    # The PR gate's answer; without it, always. Skipped reports "skipped", never pending.
-    if: needs.plan.outputs.run == 'true'
+    # The PR gate's answer; without it, always. Skipped reports "skipped", never pending. A failed
+    # `plan` has no answer: the job runs, and fails.
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -363,6 +366,13 @@ jobs:
           --health-retries 20
 
     steps:
+      # A check that could not decide whether to run fails: "skipped" would pass for a required check.
+      - name: The plan job failed
+        if: needs.plan.result != 'success'
+        run: |
+          echo "::error title=Plan::The plan job failed (its log says why), so nothing was checked."
+          exit 1
+
       - name: Refused by the PR gate
         if: needs.plan.outputs.refused == 'true'
         run: |
@@ -527,18 +537,26 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           [ "$failed" -eq 0 ]
 
-  # gitleaks over what the stack adds (bepluscloud security CI-10). Gated like `checks`: in a
-  # stack only the top PR runs, and its scan starts where the stack left its root, so the PRs
-  # below it are scanned too. No token, no environment, no install.
+  # gitleaks over what the stack adds (bepluscloud security CI-10). In a stack only the top PR
+  # runs, and its scan starts where the stack left its root, so the PRs below it are scanned too. A
+  # secret can be in any file, so unlike `checks` it does not ask whether the stack changes the
+  # project. No token, no environment, no install.
   secrets:
     name: secrets
     needs: plan
-    if: inputs.secret-scan && needs.plan.outputs.run == 'true'
+    if: ${{ !cancelled() && inputs.secret-scan && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true' || needs.plan.outputs.top == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      # A check that could not decide whether to run fails: "skipped" would pass for a required check.
+      - name: The plan job failed
+        if: needs.plan.result != 'success'
+        run: |
+          echo "::error title=Plan::The plan job failed (its log says why), so nothing was scanned."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -578,18 +596,29 @@ jobs:
         run: |
           set -euo pipefail
           head="$(git rev-parse HEAD)"
-          range=""
-          if [ -n "$ROOT" ] && git fetch --quiet --no-tags origin "refs/heads/${ROOT}:refs/remotes/origin/${ROOT}" 2>/dev/null; then
-            fork="$(git merge-base "$head" "origin/$ROOT" || true)"
-            [ -n "$fork" ] && range="${fork}..${head}" && echo "Scanning what the stack adds since it left $ROOT at ${fork:0:8}."
+          range="" short=""
+          # A pull request: from where its stack left the root branch, which the checkout above brought with
+          # every other branch (it keeps no credentials, so nothing is fetched here). With no such commit
+          # nobody knows what the pull request adds, and a scan of less must not pass for one of all of it.
+          if [ -n "$ROOT" ]; then
+            fork="$(git merge-base "$head" "refs/remotes/origin/$ROOT" 2> /dev/null || true)"
+            if [ -z "$fork" ]; then
+              echo "::error title=Secret scan::Cannot find where this pull request left $ROOT (the branch is not in the checkout, or shares no commit with it), so what it adds was not scanned."
+              { echo "## Secret scan"; echo; echo "**Not scanned**: no commit this pull request left \`$ROOT\` at."; } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            range="${fork}..${head}"
+            echo "Scanning what the stack adds since it left $ROOT at ${fork:0:8}."
           fi
           if [ -z "$range" ] && [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
             range="${BEFORE}..${head}"
             echo "Scanning the pushed commits since ${BEFORE:0:8}."
           fi
           if [ -z "$range" ]; then
+            # A new branch, a force push, or a run nobody pushed: there is no commit to start from.
             range="-1 ${head}"
-            echo "No base to scan from: scanning the head commit only."
+            short=" Only the head commit was scanned: this run has no commit to scan from."
+            echo "::warning title=Secret scan::This run has no commit to scan from (a new branch, a force push, or a manual run), so only the head commit ${head:0:8} is scanned."
           fi
           status=0
           gitleaks git --no-banner --redact --exit-code 1 --log-opts="$range" --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" . || status=$?
@@ -599,6 +628,6 @@ jobs:
           {
             echo "## Secret scan"
             echo
-            if [ "$status" -eq 0 ]; then echo "gitleaks ${range}: no secrets."; else echo "gitleaks ${range}: **${count} finding(s)**, redacted in the annotations."; fi
+            if [ "$status" -eq 0 ]; then echo "gitleaks ${range}: no secrets.${short}"; else echo "gitleaks ${range}: **${count} finding(s)**, redacted in the annotations.${short}"; fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

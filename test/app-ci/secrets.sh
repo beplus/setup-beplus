@@ -22,9 +22,11 @@ bad() { echo "  ✗ $1"; failed=1; }
 
 echo "app-ci secrets"
 
-# The job is gated like `checks` and reads no secret.
-[ "$(yq '.jobs.secrets.if' "$workflow")" = "inputs.secret-scan && needs.plan.outputs.run == 'true'" ] \
-  && ok "the job runs where checks run, with secret-scan" || bad "the job's condition is not the PR gate's"
+# The job runs where checks run, on a stack's top whatever the project gate says, and fails with a failed plan. It
+# reads no secret.
+[ "$(yq '.jobs.secrets.if' "$workflow")" = "\${{ !cancelled() && inputs.secret-scan && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true' || needs.plan.outputs.top == 'true') }}" ] \
+  && ok "the job runs where checks run, on every stack's top, and with a failed plan" || bad "the job's condition is not what it must be"
+[ "$(yq '.jobs.plan.outputs.top' "$workflow")" = '${{ steps.gate.outputs.top }}' ] && ok "plan hands on whether anything above covers the PR" || bad "plan does not output the gate's top"
 [ "$(yq '.on.workflow_call.inputs.secret-scan.default' "$workflow")" = "true" ] && ok "secret-scan is on by default" || bad "secret-scan is not on by default"
 if yq '.jobs.secrets' "$workflow" | grep -Eq '\$\{\{ *secrets\.'; then bad "the job reads a secret"; else ok "the job reads no secret"; fi
 [ "$(yq '.jobs.plan.outputs.root' "$workflow")" = '${{ steps.gate.outputs.root }}' ] && ok "plan hands on the stack's root" || bad "plan does not output the gate's root"
@@ -79,7 +81,26 @@ git checkout -q -b pr3 dev
 printf 'const token = "%s"; // gitleaks:allow (a test fixture)\n' "$token" > fixture.ts; git add fixture.ts; git commit -qm "pr3: a fixture"
 scan dev 0 "a line marked gitleaks:allow passes"
 
+# A private repository: the checkout brought every branch, and nothing can fetch one now.
+git checkout -q pr2
+git remote set-url origin "$work/no-such-origin.git"
+scan dev 1 "with an origin nobody can ask, the whole stack is still scanned"
+
+# No commit the pull request left its root at: never a shorter scan that passes.
+: > "$GITHUB_STEP_SUMMARY"
+git checkout -q -b clean dev; echo "clean" > c.txt; git add c.txt; git commit -qm clean
+scan gone 1 "a root that is not in the checkout fails the scan"
+grep -q "Not scanned" "$GITHUB_STEP_SUMMARY" && ok "…and the summary says so" || bad "the summary does not say it was not scanned"
+git checkout -q --orphan apart; git rm -rfq .; echo x > x; git add x; git commit -qm apart
+scan dev 1 "so does a history that shares no commit with the root"
+
+# A push: from the commit before it; with none, the head commit alone, out loud.
+push() { ROOT="" BEFORE="$1" bash "$work/scan.sh" > "$work/push.log" 2>&1; }
+git checkout -q pr2
+if push "$(git rev-parse dev)"; then bad "a pushed key passed"; else ok "a push is scanned from the commit before it"; fi
 git checkout -q dev
-scan "" 0 "no root: the head commit alone is scanned"
+if push 0000000000000000000000000000000000000000 && grep -q "::warning title=Secret scan::.*only the head commit" "$work/push.log" && grep -q "Only the head commit was scanned" "$GITHUB_STEP_SUMMARY"; then
+  ok "a new branch's push scans the head commit alone, and says so"
+else bad "a shortened scan does not say so"; fi
 
 exit "$failed"
