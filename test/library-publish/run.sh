@@ -122,6 +122,17 @@ else bad "one planted after the check failed without saying so"; fi
 echo "release: a re-run of its version commit"
 fresh committed; mirror @beplus/lib 0.5.0 lib.tgz
 if run refuse HAS_CHANGES=false && run publish HAS_CHANGES=false && ! said "::"; then ok "what the first run published is skipped"; else bad "a re-run does not skip what it published"; fi
+# The first run stopped in the middle, one version for the whole repository: @beplus/lib in both registries, @beplus/half
+# in GitHub Packages alone, @beplus/none in neither.
+fresh
+for name in half none; do
+  mkdir -p "packages/$name"; manifest "@beplus/$name" 0.4.0 > "packages/$name/package.json"; git add "packages/$name"; git commit -qm "$name"
+  manifest "@beplus/$name" 0.5.0 > "packages/$name/package.json"; tarball "$BE_PACKAGES_DIR/$name.tgz" "@beplus/$name" 0.5.0 built
+done
+git add packages; git commit -qm "chore: publish packages"
+mirror @beplus/lib 0.5.0 lib.tgz; mirror @beplus/half 0.5.0 half.tgz; rm "$REGISTRY/codeartifact/@beplus/half@0.5.0"
+if run refuse HAS_CHANGES=false && [ "$(wc -l < "$RUNNER_TEMP/cut.txt" | tr -d ' ')" = 3 ] && run publish HAS_CHANGES=false && ! said "::" && ! grep -q "@beplus/lib@" "$CALLS" \
+  && [ "$(grep 0.5.0 "$CALLS" | sort | tr '\n' ';')" = "codeartifact @beplus/half@0.5.0 latest;codeartifact @beplus/none@0.5.0 latest;github @beplus/none@0.5.0 dev;" ]; then ok "a run that stopped half way: only what is missing goes out"; else cat "$CALLS" >> "$work/log"; bad "a half-done release is not completed"; fi
 fresh committed; planted github @beplus/lib 0.5.0 planted
 if run refuse HAS_CHANGES=false && run publish HAS_CHANGES=false && said "::warning title=Published content differs::@beplus/lib@0.5.0"; then ok "other content is a warning: a rebuild may differ"; else bad "other content on a re-run is not a warning"; fi
 
@@ -143,6 +154,9 @@ if run prerelease SLUG=review GITHUB_REF_NAME=effort/review PRERELEASES='[{"name
 elif said "::error title=Already published::"; then ok "a prerelease that is there with other content fails"; else bad "a planted prerelease failed without saying so"; fi
 
 echo "promote: which earlier versions go along"
+words() { sed -n "s/.*const $1 = .*\[\('.*'\)\].*/\1/p" "$2"; }
+reserved="$(words RESERVED "$here/../../project-prerelease/prerelease.mjs")"
+[ -n "$reserved" ] && [ "$(words reserved "$workflow")" = "$reserved" ] && ok "the slugs no project has are project-prerelease's" || bad "reserved: $reserved, in the workflow: $(words reserved "$workflow")"
 fresh; rm -rf "$REGISTRY"; mkdir -p "$REGISTRY/codeartifact"
 for version in 0.4.0-next.3 0.4.0 0.4.3-review.2 0.4.3-review-2.1 0.4.9 0.5.0-review.1 0.5.0 0.6.0-review.1; do planted github @beplus/lib "$version" x; done
 for version in 1.0.0-dev.20261201 1.0.0-dev.20261202; do planted github @beplus/lib-docs "$version" x; done

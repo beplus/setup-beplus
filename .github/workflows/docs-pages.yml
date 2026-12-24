@@ -140,7 +140,7 @@ on:
         type: string
         default: "prod"
       docs-build-version:
-        description: "The @beplus/docs-build that packs the site, one exact version (any version packs a build from an older engine)."
+        description: "The @beplus/docs-build that packs the site, one exact version. It packs a build from its own or an older engine, so the default moves when the portals do."
         required: false
         type: string
         default: "1.0.0-next.31"

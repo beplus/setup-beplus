@@ -629,7 +629,7 @@ jobs:
             local how=0
             same_bytes "$@" || how=$?
             [ "$how" -ne 0 ] || { echo "$2 is in $where already, with these bytes"; return 0; }
-            echo "::error title=Already published::$2, a version this run just cut, is in $where already, with other content (there ${theirs:-no hash}, built here ${ours:-not compared}). This workflow did not publish it. Nothing was pushed or published: find out who did, then release a higher version."
+            echo "::error title=Already published::$2, a version this run just cut, is in $where already, with other content (there ${theirs:-no hash}, built here ${ours:-not compared}). This workflow did not publish it. Nothing was pushed or published. Find out who did; then delete it from the registry, or release past it: run this workflow with force and bump-type minor (without that, every run cuts the same version and stops here)."
             refused=1
           }
           for file in "$BE_PACKAGES_DIR"/*.tgz; do
@@ -1302,7 +1302,7 @@ jobs:
           // A project's prerelease, x.y.z-<slug>.<n>: published from effort/<slug>, never released by dev. A
           // prerelease id a project cannot have (project-prerelease's RESERVED, the libraries' `next` among them), or
           // the carried version's own, is dev's.
-          const reserved = new Set(['latest', 'dev', 'stage', 'prod', 'next', 'catch-up']);
+          const reserved = new Set(['latest', 'dev', 'stage', 'prod', 'next', 'catch-up', 'alpha', 'beta', 'rc', 'canary']);
           const line = (v) => String((semver.prerelease(v) ?? [''])[0]);
           const isProjects = (v, carried) => semver.prerelease(v)?.length === 2 && /^[a-z0-9-]*[a-z-][a-z0-9-]*$/.test(line(v))
             && !reserved.has(line(v)) && line(v) !== line(carried);
