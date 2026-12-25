@@ -21,8 +21,8 @@
 # bundle and fails on an unreachable page or a broken link before anything is published.
 #
 # The docs package: after a publish, the `package` job packs the site it just built into a docs
-# package (`beplus-docs package`, beplus/docs) — every page, the search index, the files the pages
-# point at, the release bundle's Markdown — as `@beplus/<site id>-docs`, version
+# package (`beplus-docs package --audience public`, beplus/docs) — the public pages, their search index, the
+# files they point at, the release bundle's Markdown — as `@beplus/<site id>-docs`, version
 # `1.0.0-dev.<UTC time>`, and publishes it as library-publish.yml releases a library: GitHub
 # Packages first (dist-tag `dev`), then the CodeArtifact of `package-environment` (`latest`). It
 # records the commit it was built from (`gitHead`), so library-publish.yml's promotion carries it to
@@ -543,9 +543,11 @@ jobs:
           DOCS_BUILD: ${{ inputs.docs-build-version }}
         run: |
           version="1.0.0-dev.$(date -u +%Y%m%d%H%M%S)"
+          # The public cut: `@beplus/<site id>-docs` is the public package's name, and whoever holds a token for the
+          # registry reads it. Without --audience the package held every page, the internal ones included.
           npx -y -p "@beplus/docs-build@${DOCS_BUILD}" beplus-docs package \
             --from site --out docs-package --name auto --version "$version" \
-            --commit "$GITHUB_SHA"
+            --audience public --commit "$GITHUB_SHA"
           # The commit it was built from, which promotion reads: a version is promoted to stage or
           # prod once that branch holds its commit. And its repository, which GitHub Packages links it to.
           (cd docs-package && npm pkg set gitHead="$GITHUB_SHA" repository.type=git \
