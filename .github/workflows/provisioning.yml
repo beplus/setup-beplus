@@ -38,7 +38,8 @@ jobs:
   update-provisioning:
     # Block any random branch. `contains` on a JSON array rather than a string
     # match: `startsWith('dev')` would also admit `dev-experiment`.
-    if: contains(fromJSON(inputs.branches), github.ref_name)
+    # A tag named like a branch is not that branch.
+    if: github.ref_type == 'branch' && contains(fromJSON(inputs.branches), github.ref_name)
 
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name }}
@@ -63,4 +64,6 @@ jobs:
       - uses: beplus/setup-beplus/provisioning@v2
         with:
           BE_AWS_ACCOUNT_ID: ${{ vars.BE_AWS_ACCOUNT_ID }}
+          # An exact version; unset, the one pinned in provisioning/action.yml.
+          BE_PROVISIONING_VERSION: ${{ vars.BE_PROVISIONING_VERSION }}
           BE_PROVISIONING_PLUGIN_MOBILE_ENABLED: ${{ vars.BE_PROVISIONING_PLUGIN_MOBILE_ENABLED }}

@@ -13,9 +13,14 @@
 # `be` itself comes from one commit of beplus/be, checked by its sha256 (cli/action.yml,
 # bepluscloud security CI-10); the `be-pin` job holds it to that.
 #
-# BE_NPM_CHECK: with no token the auth is skipped and npm.beplus.cloud answers
-# the @beplus read with HTTP 200 and its stub body, so the check must fail the
-# run — before any install would have.
+# BE_NPM_AUTH with no token warns and maps the private scopes with no token, so
+# nothing asks registry.npmjs.org for @beplus. The run goes on: a job that installs
+# nothing private stays green.
+#
+# BE_NPM_CHECK: with a token the registry refuses, npm.beplus.cloud answers the
+# @beplus read with HTTP 200 and its stub body, so the check must fail the run —
+# before any install would have. The leg maps the scope and sends no token at all
+# (BE_NPM_AUTH off), which the registry answers the same way.
 #
 # BE_CLI_PLUGINS (the `plugins` job): a spec that is not <package>@<exact version>
 # fails the run before anything is installed, and a pinned plugin is installed
@@ -82,6 +87,10 @@ jobs:
             dir: test/cli/pinned
             npm-check: test/cli/npm-check
             expect: failure
+          - case: npm auth without a token goes on, with the private scopes mapped
+            dir: test/cli/pinned
+            npm-auth: "true"
+            expect: 2.10.0
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,7 +113,7 @@ jobs:
           BE_CLI_VERSION: ${{ matrix.version }}
           # Empty `dir` = a directory with no beplus.estate.json at or above it.
           BE_WORKING_DIRECTORY: ${{ matrix.dir || runner.temp }}
-          BE_NPM_AUTH: ${{ matrix.npm-check && 'true' || 'false' }}
+          BE_NPM_AUTH: ${{ matrix.npm-auth || 'false' }}
           BE_NPM_CHECK: ${{ matrix.npm-check }}
 
       - name: Assert the installed version

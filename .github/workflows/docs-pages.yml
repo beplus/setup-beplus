@@ -140,10 +140,10 @@ on:
         type: string
         default: "prod"
       docs-build-version:
-        description: "The @beplus/docs-build that packs the site (any version packs a build from an older engine)."
+        description: "The @beplus/docs-build that packs the site, one exact version. It packs a build from its own or an older engine, so the default moves when the portals do."
         required: false
         type: string
-        default: "latest"
+        default: "1.0.0-next.31"
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md) for a pull request's build: a draft builds
@@ -192,7 +192,7 @@ jobs:
     name: Build the docs site
     needs: gate
     # Without the gate (off, or not a pull request), always; with it, its answer.
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     permissions:
@@ -203,13 +203,20 @@ jobs:
       packed: ${{ steps.bucket-pack.outputs.packed }}
 
     steps:
+      # A check whose gate failed fails: "skipped" would pass for a required check.
+      - name: The PR gate failed
+        if: needs.gate.result == 'failure'
+        run: |
+          echo "::error title=PR gate::The PR gate failed (its job says why), so nothing was built."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Decide whether this run publishes
         id: publish
         env:
           EVENT: ${{ github.event_name }}
-          BRANCH: ${{ github.ref_name }}
+          BRANCH: ${{ github.ref_type == 'branch' && github.ref_name || '' }}
           ONLY: ${{ inputs.publish-branch }}
         run: |
           if [ "$EVENT" != "pull_request" ] && { [ -z "$ONLY" ] || [ "$BRANCH" = "$ONLY" ]; }; then
@@ -235,18 +242,25 @@ jobs:
 
       - name: Build what the site reads
         if: inputs.prebuild != ''
-        run: ${{ inputs.prebuild }}
+        # The caller's command, as data, run by the shell a step has.
+        env:
+          COMMAND: ${{ inputs.prebuild }}
+        run: bash -ec "$COMMAND"
 
       - name: Test
         if: inputs.test != ''
         working-directory: ${{ inputs.working-directory }}
-        run: ${{ inputs.test }}
+        env:
+          COMMAND: ${{ inputs.test }}
+        run: bash -ec "$COMMAND"
 
       # At the root: the bucket's packages are cut from the pages' routes, and the console serves
       # them under the product's own path.
       - name: Build the site
         working-directory: ${{ inputs.working-directory }}
-        run: ${{ inputs.build }}
+        env:
+          COMMAND: ${{ inputs.build }}
+        run: bash -ec "$COMMAND"
 
       - name: Summarise what was built
         env:
@@ -268,13 +282,35 @@ jobs:
       # outside the project so it is never the project's own older one. A site that cannot be packed
       # (one with no version to publish under yet) is reported, never a failed run: nothing of it
       # reaches the bucket, and the docs package is still published.
+      # Not the project's own, which may be older. One that cannot be installed is the next step's to report.
+      - name: Install the engine that packs it
+        continue-on-error: true
+        if: steps.publish.outputs.publish == 'true' && inputs.docs-bucket
+        env:
+          DOCS_BUILD: ${{ inputs.docs-build-version }}
+        run: |
+          set -euo pipefail
+          # An exact version, from the registry this job mapped @beplus to (never registry.npmjs.org), with no
+          # install script.
+          if ! [[ "$DOCS_BUILD" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Docs::docs-build-version is \"$DOCS_BUILD\", not one exact version (1.0.0-next.31)."
+            exit 1
+          fi
+          registry="$(cd "$RUNNER_TEMP" && npm config get @beplus:registry)"
+          if ! [[ "$registry" =~ ^https://[^[:space:]]+$ ]] || [[ "$registry" =~ ^https://registry\.(npmjs\.org|yarnpkg\.com)(/|$) ]]; then
+            echo "::error title=Docs::npm maps @beplus to \"$registry\", not to a private registry, so @beplus/docs-build was not installed."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/docs-build"
+          (cd "$RUNNER_TEMP/docs-build" && npm install --ignore-scripts --no-audit --no-fund --no-save \
+            "--@beplus:registry=${registry}" --prefix "$RUNNER_TEMP/docs-build" "@beplus/docs-build@${DOCS_BUILD}")
+
       - name: Pack the site for the docs bucket
         id: bucket-pack
         if: steps.publish.outputs.publish == 'true' && inputs.docs-bucket
         working-directory: ${{ inputs.working-directory }}
         env:
           OUT: ${{ inputs.output }}
-          DOCS_BUILD: ${{ inputs.docs-build-version }}
         run: |
           set -uo pipefail
           site="$PWD/$OUT"
@@ -284,6 +320,7 @@ jobs:
             echo "- **Docs bucket**: not packed — $1 Nothing of this site reaches the bucket." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          [ -x "$RUNNER_TEMP/docs-build/node_modules/.bin/beplus-docs" ] || not_packed "@beplus/docs-build could not be installed (the step before this one)."
           [ -f "$site/manifest.json" ] || not_packed "the site has no manifest.json."
           config=()
           for name in docs.config.ts docs.config.mts docs.config.js docs.config.mjs; do
@@ -295,7 +332,7 @@ jobs:
             git fetch --quiet --tags --unshallow origin 2> /dev/null || git fetch --quiet --tags origin || true
           fi
           mkdir -p "$packs"
-          if ! (cd "$RUNNER_TEMP" && npx -y -p "@beplus/docs-build@${DOCS_BUILD}" beplus-docs package \
+          if ! (cd "$RUNNER_TEMP" && "$RUNNER_TEMP/docs-build/node_modules/.bin/beplus-docs" package \
               --from "$site" --out "$packs/folders" --tgz "$packs/docs.tgz" \
               --audience all --version auto --commit "$GITHUB_SHA" "${config[@]}"); then
             not_packed "\`beplus-docs package --audience all --version auto\` failed (this step's log). A site needs the product's version: \`site.version\`, \`site.versionFrom\`, or \`site.versionTag\` naming its release tags."
@@ -513,19 +550,14 @@ jobs:
         id: role
         env:
           ACCOUNT: ${{ vars.BE_AWS_ACCOUNT_ID }}
+          WHERE: ${{ inputs.package-environment }}
         run: |
           if [ -z "$ACCOUNT" ] || [ -z "$BE_ENVIRONMENT" ]; then
             echo "has=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::The '${{ inputs.package-environment }}' environment has no BE_AWS_ACCOUNT_ID or BE_ENVIRONMENT: the docs package is not published."
+            echo "::warning::The '$WHERE' environment has no BE_AWS_ACCOUNT_ID or BE_ENVIRONMENT: the docs package is not published."
           else
             echo "has=true" >> "$GITHUB_OUTPUT"
           fi
-
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        if: steps.role.outputs.has == 'true'
-        with:
-          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ inputs.package-environment }}-npm-publishing
-          aws-region: us-east-1
 
       - uses: beplus/setup-beplus/cli@v2
         if: steps.role.outputs.has == 'true'
@@ -542,10 +574,25 @@ jobs:
         env:
           DOCS_BUILD: ${{ inputs.docs-build-version }}
         run: |
+          set -euo pipefail
+          # An exact version, from the registry this job mapped @beplus to (never registry.npmjs.org), with no
+          # install script.
+          if ! [[ "$DOCS_BUILD" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Docs::docs-build-version is \"$DOCS_BUILD\", not one exact version (1.0.0-next.31)."
+            exit 1
+          fi
+          registry="$(cd "$RUNNER_TEMP" && npm config get @beplus:registry)"
+          if ! [[ "$registry" =~ ^https://[^[:space:]]+$ ]] || [[ "$registry" =~ ^https://registry\.(npmjs\.org|yarnpkg\.com)(/|$) ]]; then
+            echo "::error title=Docs::npm maps @beplus to \"$registry\", not to a private registry, so @beplus/docs-build was not installed."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/docs-build"
+          (cd "$RUNNER_TEMP/docs-build" && npm install --ignore-scripts --no-audit --no-fund --no-save \
+            "--@beplus:registry=${registry}" --prefix "$RUNNER_TEMP/docs-build" "@beplus/docs-build@${DOCS_BUILD}")
           version="1.0.0-dev.$(date -u +%Y%m%d%H%M%S)"
           # The public cut: `@beplus/<site id>-docs` is the public package's name, and whoever holds a token for the
           # registry reads it. Without --audience the package held every page, the internal ones included.
-          npx -y -p "@beplus/docs-build@${DOCS_BUILD}" beplus-docs package \
+          "$RUNNER_TEMP/docs-build/node_modules/.bin/beplus-docs" package \
             --from site --out docs-package --name auto --version "$version" \
             --audience public --commit "$GITHUB_SHA"
           # The commit it was built from, which promotion reads: a version is promoted to stage or
@@ -554,6 +601,13 @@ jobs:
             repository.url="git+https://github.com/${GITHUB_REPOSITORY}.git")
           echo "name=$(node -p "require('./docs-package/package.json').name")" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The publishing role only now: the engine and its dependencies were installed and ran without it.
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        if: steps.role.outputs.has == 'true'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ inputs.package-environment }}-npm-publishing
+          aws-region: us-east-1
 
       # As library-publish.yml publishes a library: the packed tarball, by its path, to GitHub
       # Packages first (dist-tag `dev`), where every promotion fetches it from, then to this

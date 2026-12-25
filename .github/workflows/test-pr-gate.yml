@@ -9,12 +9,14 @@ on:
     paths:
       - pr-gate/**
       - test/pr-gate/**
+      - project-prerelease/prerelease.mjs
       - .github/workflows/test-pr-gate.yml
   push:
     branches: [main]
     paths:
       - pr-gate/**
       - test/pr-gate/**
+      - project-prerelease/prerelease.mjs
       - .github/workflows/test-pr-gate.yml
 
 permissions:

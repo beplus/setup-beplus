@@ -188,7 +188,10 @@ jobs:
 
       - name: Build what the site reads
         if: steps.release.outputs.skip != 'true' && inputs.prebuild != ''
-        run: ${{ inputs.prebuild }}
+        # The caller's command, as data, run by the shell a step has.
+        env:
+          COMMAND: ${{ inputs.prebuild }}
+        run: bash -ec "$COMMAND"
 
       - name: Build the site
         if: steps.release.outputs.skip != 'true'
@@ -196,7 +199,8 @@ jobs:
         env:
           DOCS_BASE: ${{ steps.pages.outputs.base_path }}
           DOCS_SITE_URL: ${{ steps.pages.outputs.base_url }}
-        run: ${{ inputs.build }}
+          COMMAND: ${{ inputs.build }}
+        run: bash -ec "$COMMAND"
 
       - name: Pack the bundle
         if: steps.release.outputs.skip != 'true'

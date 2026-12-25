@@ -64,10 +64,10 @@ on:
         default: true
       configure-git:
         description: >-
-          Configure git with the release GitHub App token. Only `beplus/ai`,
-          `beplus/data` and `beplus/analytics` did this, and it needs
-          BE_RELEASE_GITHUB_APP_ID / _PRIVATE_KEY — which not every repository
-          has. Defaults off so adopting this workflow changes nothing.
+          Set git's commit identity, which `rush version` asks for in the versioning
+          checks. It used to give git the release GitHub App's token; nothing
+          here pushes, so the pull request's code no longer runs beside it, and
+          BE_RELEASE_GITHUB_APP_ID / _PRIVATE_KEY are not read here.
         required: false
         type: boolean
         default: false
@@ -103,8 +103,8 @@ on:
         type: boolean
         default: false
 
+# No `id-token`: nothing here takes an AWS role.
 permissions:
-  id-token: write
   contents: read
   pull-requests: write
 
@@ -134,7 +134,7 @@ jobs:
     name: Validate Changes
     needs: gate
     # Without the gate (skipped), always; with it, its answer.
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true' || needs.gate.outputs.refused == 'true') }}
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true' || needs.gate.outputs.refused == 'true') }}
     runs-on: ubuntu-latest
 
     # The environment of the branch the stack leaves from: a stack's top PR is based on
@@ -146,6 +146,13 @@ jobs:
       BE_PACKAGES: ${{ inputs.packages }}
 
     steps:
+      # A check whose gate failed fails: "skipped" would pass for a required check.
+      - name: The PR gate failed
+        if: needs.gate.result == 'failure'
+        run: |
+          echo "::error title=PR gate::The PR gate failed (its job says why), so nothing was checked."
+          exit 1
+
       - name: Refused by the PR gate
         if: needs.gate.outputs.refused == 'true'
         run: |
@@ -156,13 +163,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # Nothing here pushes or fetches again (every branch is here), and the pull request's own code
+          # runs below.
+          persist-credentials: false
 
+      # Only the identity, which `rush version` asks git for. Never the release App's token: this job pushes
+      # nothing, and the pull request's own code runs below.
       - name: Configure Git
         if: inputs.configure-git
-        uses: beplus/setup-beplus/git@v2
-        with:
-          BE_RELEASE_GITHUB_APP_ID: ${{ secrets.BE_RELEASE_GITHUB_APP_ID }}
-          BE_RELEASE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BE_RELEASE_GITHUB_APP_PRIVATE_KEY }}
+        run: |
+          git config user.name "bea"
+          git config user.email "bea@be.plus"
 
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -205,13 +216,15 @@ jobs:
       - name: Check for package changes
         if: inputs.change-file-check
         id: package-changes
+        env:
+          ROOT: ${{ needs.gate.outputs.root || github.base_ref }}
         run: |
           HAS_PACKAGE_CHANGES=false
           HAS_CHANGE_FILES=false
 
           # Check for changes in packages directory
           # From the stack's root (the gate's), so a stack's top PR sees every PR below it.
-          if git diff origin/${{ needs.gate.outputs.root || github.base_ref }}...HEAD --name-only | grep -q "^packages/"; then
+          if git -c core.quotepath=off diff "origin/${ROOT}...HEAD" --name-only | grep -qE '^"?packages/'; then
             HAS_PACKAGE_CHANGES=true
             echo "📦 Package code changes detected"
           fi
@@ -238,7 +251,7 @@ jobs:
         if: inputs.change-file-check && (github.event_name == 'pull_request' && steps.package-changes.outputs.has-changes == 'true')
         run: |
           echo "Checking for change files..."
-          node ./common/scripts/install-run-rush.js change --verify --target-branch origin/dev
+          node ./common/scripts/install-run-rush.js change --verify --no-fetch --target-branch origin/dev
 
       # From the stack's root (the gate's), as the package-changes step above. In the target shape this also holds
       # each change file to the rule: a contract change names its contract and its upgrade note.
@@ -429,7 +442,7 @@ jobs:
             const path = require('path');
 
             // Get build sizes for all packages
-            const { execSync } = require('child_process');
+            const { execFileSync } = require('child_process');
             const packagesEnv = process.env.BE_PACKAGES;
             const packages = packagesEnv.trim().split('\n').filter(p => p.trim());
 
@@ -440,7 +453,7 @@ jobs:
               const out = ['dist', 'build'].map(dir => `${packagePath}/${dir}`).find(dir => fs.existsSync(dir));
               if (!out) return;
               const packageName = JSON.parse(fs.readFileSync(`${packagePath}/package.json`, 'utf8')).name;
-              const size = execSync(`du -sh ${out}`).toString().split('\t')[0];
+              const size = execFileSync('du', ['-sh', out]).toString().split('\t')[0];
               packageSizesMarkdown += `- **${packageName}**: \`${size}\`\n`;
             });
 

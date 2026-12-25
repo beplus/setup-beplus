@@ -126,7 +126,7 @@ on:
         type: boolean
         default: true
 
-# Required for AWS OIDC authentication and GitHub Packages publishing
+# What a caller grants. `release` and `promote` take it whole; `plan` and `prerelease` name the less they need.
 permissions:
   id-token: write
   contents: write
@@ -149,9 +149,11 @@ jobs:
   plan:
     name: Plan on dev
     if: >-
-      github.ref_name == 'dev'
+      github.ref_type == 'branch' && github.ref_name == 'dev'
       && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: publish packages'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     outputs:
       release: ${{ steps.plan.outputs.release }}
@@ -234,11 +236,12 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Configure Git
-        uses: beplus/setup-beplus/git@v2
-        with:
-          BE_RELEASE_GITHUB_APP_ID: ${{ secrets.BE_RELEASE_GITHUB_APP_ID }}
-          BE_RELEASE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BE_RELEASE_GITHUB_APP_PRIVATE_KEY }}
+      # Who the version commit and its tags are by. The release App's token, which pushes them, comes only then: the
+      # packages' own code (install, build, after-version, pack) runs before any credential that can push or publish.
+      - name: Set the release's identity
+        run: |
+          git config user.name "bea"
+          git config user.email "bea@be.plus"
 
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -255,13 +258,6 @@ jobs:
           key: ${{ runner.os }}-rush-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
           restore-keys: |
             ${{ runner.os }}-rush-
-
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        with:
-          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.ref_name }}-npm-publishing
-          aws-region: us-east-1
-
-      - run: aws sts get-caller-identity
 
       - uses: beplus/setup-beplus/cli@v2
         env:
@@ -282,40 +278,31 @@ jobs:
         with:
           force: ${{ inputs.force && (inputs.bump-type == 'minor' || inputs.bump-type == 'major') && inputs.bump-type || inputs.force && 'patch' || '' }}
 
-      # From npm.beplus.cloud, before the next step makes CodeArtifact this job's registry.
+      # From npm.beplus.cloud, before "Authenticate with AWS CodeArtifact" makes CodeArtifact this job's registry.
       - name: Install change-tools
         if: steps.version.outputs.shape == 'target'
         uses: beplus/setup-beplus/change@v2
         with:
           command: install
 
-      - name: Authenticate with AWS CodeArtifact
-        run: |
-          # The environment decides which CodeArtifact domain/repository the
-          # token is minted for. The CLI silently falls back to "dev" when it
-          # is unset, which would quietly publish a main release into dev.
-          if [ -z "${BE_ENVIRONMENT}" ]; then
-            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the '${{ github.ref_name }}' GitHub environment."
-            exit 1
-          fi
-          beplus aws codeartifact auth --env "${BE_ENVIRONMENT}"
-
       - name: Build packages
+        env:
+          PUBLISH_TO: ${{ inputs.publish-to }}
         run: |
-          node ./common/scripts/install-run-rush.js rebuild \
-            ${{ inputs.publish-to }} \
-            --verbose
+          # shellcheck disable=SC2086 # the selectors are words: --to @beplus/docs --to …
+          node ./common/scripts/install-run-rush.js rebuild $PUBLISH_TO --verbose
 
       - name: Check for changes (Rush Change)
         id: rush-change
         env:
           SHAPE: ${{ steps.version.outputs.shape }}
           RELEASES: ${{ steps.version.outputs.releases }}
+          FORCE: ${{ inputs.force }}
         run: |
           if [ "$SHAPE" = "target" ]; then
             echo "has-changes=$RELEASES" >> "$GITHUB_OUTPUT"
           # In "force" mode, skip change verification
-          elif [ "${{ inputs.force }}" = "true" ]; then
+          elif [ "$FORCE" = "true" ]; then
             echo "has-changes=true" >> $GITHUB_OUTPUT
             echo "🐛 FORCE MODE: Skipping change verification"
           elif [ -d "common/changes" ] && [ "$(ls -A common/changes)" ]; then
@@ -331,8 +318,10 @@ jobs:
       # (those a registry already has are skipped) and makes their releases.
       - name: Decide what to publish
         id: release
+        env:
+          HAS_CHANGES: ${{ steps.rush-change.outputs.has-changes }}
         run: |
-          if [ "${{ steps.rush-change.outputs.has-changes }}" = "true" ]; then
+          if [ "$HAS_CHANGES" = "true" ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           elif git log -1 --format=%s | grep -q '^chore: publish packages'; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
@@ -343,12 +332,13 @@ jobs:
 
       - name: Create a change file for forced mode
         if: inputs.force && inputs.force-change-files && steps.version.outputs.shape == 'legacy'
+        env:
+          BUMP_TYPE: ${{ inputs.bump-type }}
         run: |
           mkdir -p common/changes
           # A change file's type is none, patch, minor or major: Rush refuses "prerelease" and the
           # other pre* bumps, which only `--override-bump` takes. A lock-step policy moves by that
           # override, so its change file just has to be valid.
-          BUMP_TYPE="${{ inputs.bump-type }}"
           case "$BUMP_TYPE" in
             none) BUMP_TYPE="patch" ;;
             prerelease) BUMP_TYPE="none" ;;
@@ -407,8 +397,10 @@ jobs:
       # lock-step policies; a caller on a prerelease line passes "prerelease".
       - name: Version packages (Rush)
         if: steps.rush-change.outputs.has-changes == 'true' && steps.version.outputs.shape == 'legacy'
+        env:
+          BUMP_TYPE: ${{ (inputs.bump-type == '' || inputs.bump-type == 'none') && 'patch' || inputs.bump-type }}
         run: |
-          node ./common/scripts/install-run-rush.js version --bump --override-bump ${{ (inputs.bump-type == '' || inputs.bump-type == 'none') && 'patch' || inputs.bump-type }}
+          node ./common/scripts/install-run-rush.js version --bump --override-bump "$BUMP_TYPE"
 
       # Rush writes no changelog for a prerelease version: it keeps the change files for the final
       # release. The tags and GitHub releases are made from the changelog, so a repository on a
@@ -557,6 +549,107 @@ jobs:
           done
           exit "$failed"
 
+      # The credentials that publish and push, from here on. A failure to get one has pushed and published nothing.
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        if: steps.release.outputs.publish == 'true'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-${{ github.ref_name }}-npm-publishing
+          aws-region: us-east-1
+
+      - name: Authenticate with AWS CodeArtifact
+        if: steps.release.outputs.publish == 'true'
+        run: |
+          aws sts get-caller-identity
+          # The environment decides which CodeArtifact domain/repository the
+          # token is minted for. The CLI silently falls back to "dev" when it
+          # is unset, which would quietly publish a main release into dev.
+          if [ -z "${BE_ENVIRONMENT}" ]; then
+            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the '${GITHUB_REF_NAME}' GitHub environment."
+            exit 1
+          fi
+          beplus aws codeartifact auth --env "${BE_ENVIRONMENT}"
+
+      # A version this run has just cut cannot be in a registry yet. One that is there, with other content, came from
+      # somewhere else (anything with `packages: write` in this repository can publish one), and "already published:
+      # skipped" would release it as ours. So it stops here, before the version commit: nothing is pushed or published.
+      # cut.txt: the versions this run cut, or on a re-run the ones the version commit it stands on cut.
+      - name: Refuse a version somebody else published
+        if: steps.release.outputs.publish == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_CHANGES: ${{ steps.rush-change.outputs.has-changes }}
+        run: |
+          set -euo pipefail
+          # The token stays in the environment: npm expands ${NODE_AUTH_TOKEN} itself.
+          npmrc="${RUNNER_TEMP}/.npmrc-github"
+          # GitHub Packages scopes a package by its repository's owner (@beplus, @bepluscloud), never by one
+          # written here: a package of another scope would go to registry.npmjs.org and need its auth.
+          # shellcheck disable=SC2016
+          printf '%s\n' "@${GITHUB_REPOSITORY_OWNER}:registry=https://npm.pkg.github.com" '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "${npmrc}"
+
+          cat > "${RUNNER_TEMP}/registry.sh" <<'EOF'
+          # Exit 0 when name@version is in the registry, 1 when it is not; anything else stops the run.
+          published() {
+            local out
+            if out=$(npm view "$1" version "${@:2}" 2>&1); then [ -n "$out" ]; return; fi
+            echo "$out" | grep -q E404 && return 1
+            echo "::error::Cannot tell whether $1 is published: $out"; exit 1
+          }
+          # same_bytes <file> <name@version> [npm option …]: 0 when the registry has the file's bytes, 1 when it has
+          # others, 2 when it names no hash. $ours and $theirs are the two hashes.
+          same_bytes() {
+            local listed
+            ours="" theirs=""
+            listed=$(npm view "$2" dist.integrity dist.shasum --json "${@:3}" 2> /dev/null | jq -r '[.. | strings] | join(" ")') || listed=""
+            if [[ "$listed" =~ sha512-[A-Za-z0-9+/=]+ ]]; then
+              theirs="${BASH_REMATCH[0]}"
+              ours="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
+            elif [[ "$listed" =~ (^|\ )([0-9a-f]{40})(\ |$) ]]; then
+              theirs="${BASH_REMATCH[2]}"
+              ours="$(openssl dgst -sha1 "$1" | awk '{ print $NF }')"
+            else
+              return 2
+            fi
+            [ "$ours" = "$theirs" ]
+          }
+          EOF
+          # shellcheck source=/dev/null
+          . "${RUNNER_TEMP}/registry.sh"
+
+          if [ "$HAS_CHANGES" = "true" ]; then base=HEAD; else base=HEAD~1; fi
+          git diff --name-only -z "$base" -- package.json '*/package.json' | while IFS= read -r -d '' manifest; do
+            [ -f "$manifest" ] || continue
+            before=$(git show "${base}:${manifest}" 2> /dev/null | jq -r '.version // empty') || before=""
+            jq -r --arg before "$before" 'select(.version != null and .version != $before) | "\(.name)@\(.version)"' "$manifest"
+          done > "${RUNNER_TEMP}/cut.txt"
+          [ "$HAS_CHANGES" = "true" ] || { echo "A re-run of a version commit: the versions it carries may be published already."; exit 0; }
+
+          refused=0
+          refuse() {
+            local how=0
+            same_bytes "$@" || how=$?
+            [ "$how" -ne 0 ] || { echo "$2 is in $where already, with these bytes"; return 0; }
+            echo "::error title=Already published::$2, a version this run just cut, is in $where already, with other content (there ${theirs:-no hash}, built here ${ours:-not compared}). This workflow did not publish it. Nothing was pushed or published. Find out who did; then delete it from the registry, or release past it: run this workflow with force and bump-type minor (without that, every run cuts the same version and stops here)."
+            refused=1
+          }
+          for file in "$BE_PACKAGES_DIR"/*.tgz; do
+            [ -f "$file" ] || continue
+            spec=$(tar -xOzf "$file" package/package.json | jq -r '"\(.name)@\(.version)"')
+            grep -qxF -- "$spec" "${RUNNER_TEMP}/cut.txt" || continue
+            where="GitHub Packages"
+            if published "$spec" --userconfig "${npmrc}"; then refuse "$file" "$spec" --userconfig "${npmrc}"; fi
+            where="CodeArtifact"
+            if published "$spec"; then refuse "$file" "$spec"; fi
+          done
+          exit "$refused"
+
+      - name: Configure Git
+        if: steps.rush-change.outputs.has-changes == 'true'
+        uses: beplus/setup-beplus/git@v2
+        with:
+          BE_RELEASE_GITHUB_APP_ID: ${{ secrets.BE_RELEASE_GITHUB_APP_ID }}
+          BE_RELEASE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.BE_RELEASE_GITHUB_APP_PRIVATE_KEY }}
+
       # Not [skip ci]: see the note above the job.
       # A type-none change file leaves rush version with nothing to write. A clean tree is
       # success and is not a release: the tag, push, and publish steps stay skipped, the same
@@ -610,37 +703,54 @@ jobs:
         if: steps.release.outputs.publish == 'true' && steps.version-commit.outputs.committed != 'false'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_CHANGES: ${{ steps.rush-change.outputs.has-changes }}
         run: |
           set -euo pipefail
-          # The token stays in the environment: npm expands ${NODE_AUTH_TOKEN} itself.
+          # Both from "Refuse a version somebody else published".
           npmrc="${RUNNER_TEMP}/.npmrc-github"
-          # GitHub Packages scopes a package by its repository's owner (@beplus, @bepluscloud), never by one
-          # written here: a package of another scope would go to registry.npmjs.org and need its auth.
-          printf '%s\n' "@${GITHUB_REPOSITORY_OWNER}:registry=https://npm.pkg.github.com" '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "${npmrc}"
+          # shellcheck source=/dev/null
+          . "${RUNNER_TEMP}/registry.sh"
 
-          # Exit 0 when name@version is in the registry, 1 when it is not; anything else stops the run.
-          published() {
-            local out
-            if out=$(npm view "$1" version "${@:2}" 2>&1); then [ -n "$out" ]; return; fi
-            echo "$out" | grep -q E404 && return 1
-            echo "::error::Cannot tell whether $1 is published: $out"; exit 1
+          differs=0
+          # skip <file> <name@version> [npm option …]: a version $where has already is left there. When its bytes are
+          # not this build's: an error if this run cut it; a warning on a re-run of the version commit that did,
+          # which cannot tell a build that came out different from a version somebody else published; and only a line
+          # for a version cut before, whose package may have changed since without a release (docs, a "none" change).
+          skip() {
+            local how=0
+            same_bytes "$@" || how=$?
+            if [ "$how" -eq 0 ]; then
+              echo "Skipping $2: already in $where, with these bytes"
+            elif [ "$how" -eq 2 ]; then
+              echo "Skipping $2: already in $where, which names no hash to compare"
+            elif ! grep -qxF -- "$2" "${RUNNER_TEMP}/cut.txt"; then
+              echo "Skipping $2: already in $where, released before; its content is not this build's (there $theirs, here $ours)"
+            elif [ "$HAS_CHANGES" = "true" ]; then
+              echo "::error title=Already published::$2, a version this run just cut, is in $where with other content (there $theirs, built here $ours). This workflow did not publish it."
+              differs=1
+            else
+              echo "::warning title=Published content differs::$2 is in $where with other content than this re-run built (there $theirs, built here $ours). It stays as it is. If the run that published it was not this repository's release, somebody else published it: release a higher version."
+            fi
           }
           for file in "$BE_PACKAGES_DIR"/*.tgz; do
             [ -f "$file" ] || continue
             spec=$(tar -xOzf "$file" package/package.json | jq -r '"\(.name)@\(.version)"')
+            where="GitHub Packages"
             if published "$spec" --userconfig "${npmrc}"; then
-              echo "Skipping $spec: already in GitHub Packages"
+              skip "$file" "$spec" --userconfig "${npmrc}"
             else
               echo "Publishing $spec to GitHub Packages (dist-tag dev)"
               npm publish "$file" --tag dev --userconfig "${npmrc}"
             fi
+            where="CodeArtifact"
             if published "$spec"; then
-              echo "Skipping $spec: already in CodeArtifact"
+              skip "$file" "$spec"
             else
               echo "Publishing $spec to CodeArtifact (dist-tag latest)"
               npm publish "$file" --tag latest
             fi
           done
+          exit "$differs"
 
       # The target shape: one pre-release for the repository's version, with its notes, CHANGELOG.json and every
       # tarball (R1-D12). A re-run finds dev on the version commit, so the version is the one the packages carry now,
@@ -759,9 +869,13 @@ jobs:
   prerelease:
     name: Prerelease on ${{ github.ref_name }}
     if: >-
-      inputs.libraries && startsWith(github.ref_name, 'effort/')
+      inputs.libraries && github.ref_type == 'branch' && startsWith(github.ref_name, 'effort/')
       && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: publish packages'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
 
     environment: dev
 
@@ -780,6 +894,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref_name }}
+          # Nothing here pushes, and the branch's own code runs below.
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -797,12 +913,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-rush-
 
-      # dev's role: a project's prereleases go to dev's CodeArtifact.
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        with:
-          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-dev-npm-publishing
-          aws-region: us-east-1
-
       - uses: beplus/setup-beplus/cli@v2
         env:
           BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
@@ -813,14 +923,6 @@ jobs:
 
       - name: Install the Dependencies
         run: node ./common/scripts/install-run-rush.js install
-
-      - name: Authenticate with AWS CodeArtifact
-        run: |
-          if [ -z "${BE_ENVIRONMENT}" ]; then
-            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the 'dev' GitHub environment."
-            exit 1
-          fi
-          beplus aws codeartifact auth --env "${BE_ENVIRONMENT}"
 
       - name: Build packages
         env:
@@ -877,7 +979,25 @@ jobs:
           done
           exit "$failed"
 
-      # Only the prereleases: a tarball of any other version is one this run did not make, and is left.
+      # After the branch's own code (install, build, pack) has run. dev's role: a project's prereleases go to dev's CodeArtifact.
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        if: steps.versions.outputs.count != '0'
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.BE_AWS_ACCOUNT_ID }}:role/github-actions-${{ github.repository_owner }}-${{ github.event.repository.name }}-dev-npm-publishing
+          aws-region: us-east-1
+
+      - name: Authenticate with AWS CodeArtifact
+        if: steps.versions.outputs.count != '0'
+        run: |
+          if [ -z "${BE_ENVIRONMENT}" ]; then
+            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the 'dev' GitHub environment."
+            exit 1
+          fi
+          beplus aws codeartifact auth --env "${BE_ENVIRONMENT}"
+
+      # Only the prereleases: a tarball of any other version is one this run did not make, and is left. And only a version
+      # of this branch's own form, x.y.z-<slug>.<n>, whatever the step above says: nothing published from here can be
+      # one dev would cut, or another project's.
       - name: Publish to GitHub Packages, then CodeArtifact, under the project's dist-tag
         if: steps.versions.outputs.count != '0'
         env:
@@ -887,25 +1007,66 @@ jobs:
         run: |
           set -euo pipefail
           npmrc="$BE_GITHUB_NPMRC"
+          # Exit 0 when name@version is in the registry, 1 when it is not; anything else stops the run.
           published() {
             local out
             if out=$(npm view "$1" version "${@:2}" 2>&1); then [ -n "$out" ]; return; fi
             echo "$out" | grep -q E404 && return 1
             echo "::error::Cannot tell whether $1 is published: $out"; exit 1
           }
+          # same_bytes <file> <name@version> [npm option …]: 0 when the registry has the file's bytes, 1 when it has
+          # others, 2 when it names no hash. $ours and $theirs are the two hashes.
+          same_bytes() {
+            local listed
+            ours="" theirs=""
+            listed=$(npm view "$2" dist.integrity dist.shasum --json "${@:3}" 2> /dev/null | jq -r '[.. | strings] | join(" ")') || listed=""
+            if [[ "$listed" =~ sha512-[A-Za-z0-9+/=]+ ]]; then
+              theirs="${BASH_REMATCH[0]}"
+              ours="sha512-$(openssl dgst -sha512 -binary "$1" | openssl base64 -A)"
+            elif [[ "$listed" =~ (^|\ )([0-9a-f]{40})(\ |$) ]]; then
+              theirs="${BASH_REMATCH[2]}"
+              ours="$(openssl dgst -sha1 "$1" | awk '{ print $NF }')"
+            else
+              return 2
+            fi
+            [ "$ours" = "$theirs" ]
+          }
+          if [ "effort/$SLUG" != "$GITHUB_REF_NAME" ] || ! [[ "$SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error title=Prerelease::The slug \"$SLUG\" is not the one of $GITHUB_REF_NAME; nothing was published."
+            exit 1
+          fi
           wanted="$(jq -r '.[] | "\(.name)@\(.version)"' <<< "$PRERELEASES")"
+          while IFS= read -r spec; do
+            [[ "${spec##*@}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([a-z0-9-]+)\.[0-9]+$ && "${BASH_REMATCH[1]}" == "$SLUG" ]] && continue
+            echo "::error title=Prerelease::$spec is not an x.y.z-$SLUG.<n> version, the only form $GITHUB_REF_NAME publishes; nothing was published."
+            exit 1
+          done <<< "$wanted"
+          differs=0
+          # A version of this run's is in $where already: its bytes, or somebody else's.
+          skip() {
+            local how=0
+            same_bytes "$@" || how=$?
+            if [ "$how" -eq 1 ]; then
+              echo "::error title=Already published::$2 is in $where with other content (there $theirs, built here $ours). This run did not publish it."
+              differs=1
+            else
+              echo "Skipping $2: already in $where"
+            fi
+          }
           for file in "$BE_PACKAGES_DIR"/*.tgz; do
             [ -f "$file" ] || continue
             spec=$(tar -xOzf "$file" package/package.json | jq -r '"\(.name)@\(.version)"')
-            grep -qxF "$spec" <<< "$wanted" || { echo "Leaving $spec: not one of this run's prereleases"; continue; }
+            grep -qxF -- "$spec" <<< "$wanted" || { echo "Leaving $spec: not one of this run's prereleases"; continue; }
+            where="GitHub Packages"
             if published "$spec" --userconfig "${npmrc}"; then
-              echo "Skipping $spec: already in GitHub Packages"
+              skip "$file" "$spec" --userconfig "${npmrc}"
             else
               echo "Publishing $spec to GitHub Packages (dist-tag $SLUG)"
               npm publish "$file" --tag "$SLUG" --userconfig "${npmrc}"
             fi
+            where="CodeArtifact"
             if published "$spec"; then
-              echo "Skipping $spec: already in CodeArtifact"
+              skip "$file" "$spec"
             else
               echo "Publishing $spec to CodeArtifact (dist-tag $SLUG)"
               npm publish "$file" --tag "$SLUG"
@@ -916,6 +1077,7 @@ jobs:
             echo
             jq -r '.[] | "- `\(.name)@\(.version)`"' <<< "$PRERELEASES"
           } >> "$GITHUB_STEP_SUMMARY"
+          exit "$differs"
 
   # stage and prod build nothing. Every version they publish is fetched from GitHub Packages, where
   # dev published it, and published byte for byte to this environment's CodeArtifact:
@@ -925,13 +1087,14 @@ jobs:
   #     promotes the commits before this one too, and dev may have released several times since the
   #     last promotion: an app whose lockfile pinned one of those versions on dev must install here.
   #     "Earlier" is semver: dev releases one version at a time, so a lower version GitHub Packages
-  #     has came from a commit before this one. These go out oldest first under a `catch-up` tag of
+  #     has came from a commit before this one. A project's prerelease (x.y.z-<slug>.<n>, from
+  #     effort/<slug>) is not one of them: dev never released it, and it stays in dev. These go out oldest first under a `catch-up` tag of
   #     their own, so `latest` never moves back, and the tag is removed after, from every package
   #     that has one: one a run could not remove goes on the next. One the registry refuses
   #     (archived there on purpose, say) is a warning, and the next promotion tries again.
   promote:
     name: Promote to ${{ github.ref_name }}
-    if: github.ref_name == 'stage' || github.ref_name == 'prod'
+    if: github.ref_type == 'branch' && (github.ref_name == 'stage' || github.ref_name == 'prod')
     runs-on: ubuntu-latest
 
     environment: ${{ github.ref_name }}
@@ -958,7 +1121,7 @@ jobs:
       - name: Check the prerequisites
         run: |
           if [ -z "${BE_ENVIRONMENT}" ]; then
-            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the '${{ github.ref_name }}' GitHub environment."
+            echo "::error::BE_ENVIRONMENT is empty - set the BE_ENVIRONMENT variable on the '${GITHUB_REF_NAME}' GitHub environment."
             exit 1
           fi
 
@@ -1136,6 +1299,13 @@ jobs:
 
           const temp = process.env.RUNNER_TEMP;
           const github = ['--userconfig', path.join(temp, '.npmrc-github')];
+          // A project's prerelease, x.y.z-<slug>.<n>: published from effort/<slug>, never released by dev. A
+          // prerelease id a project cannot have (project-prerelease's RESERVED, the libraries' `next` among them), or
+          // the carried version's own, is dev's.
+          const reserved = new Set(['latest', 'dev', 'stage', 'prod', 'next', 'catch-up', 'alpha', 'beta', 'rc', 'canary']);
+          const line = (v) => String((semver.prerelease(v) ?? [''])[0]);
+          const isProjects = (v, carried) => semver.prerelease(v)?.length === 2 && /^[a-z0-9-]*[a-z-][a-z0-9-]*$/.test(line(v))
+            && !reserved.has(line(v)) && line(v) !== line(carried);
           const lines = [];
           const tagged = [];
           let refused = false;
@@ -1150,7 +1320,10 @@ jobs:
               refused = true;
               continue;
             }
-            const earlier = semver.sort(released.filter((v) => semver.lt(v, version)));
+            const lower = released.filter((v) => semver.lt(v, version));
+            const projects = lower.filter((v) => isProjects(v, version));
+            if (projects.length) console.log(`${name}: ${projects.length} project prerelease(s) stay in dev: ${projects.join(', ')}`);
+            const earlier = semver.sort(lower.filter((v) => !projects.includes(v)));
             // `latest`, else any version dev released up to here, newest first.
             const { versions, tags } = view(name, ['', version, ...[...earlier].reverse()]);
             const here = new Set(versions);

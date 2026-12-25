@@ -209,7 +209,7 @@ jobs:
   checks:
     name: migration integrity + rebuild
     needs: plan
-    if: needs.plan.outputs.run == 'true'
+    if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -248,6 +248,13 @@ jobs:
       BE_PGDUMP_ENGINE: docker
 
     steps:
+      # A check that could not decide whether to run fails: "skipped" would pass for a required check.
+      - name: The plan job failed
+        if: needs.plan.result != 'success'
+        run: |
+          echo "::error title=Plan::The plan job failed (its log says why), so nothing was checked."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -288,7 +295,9 @@ jobs:
           BE_NPM_CHECK: ${{ needs.plan.outputs.package }}
 
       - name: Rush install
-        run: node common/scripts/install-run-rush.js install --to ${{ needs.plan.outputs.project }}
+        env:
+          PROJECT: ${{ needs.plan.outputs.project }}
+        run: node common/scripts/install-run-rush.js install --to "$PROJECT"
 
       - name: Save the Rush and pnpm cache
         if: github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
@@ -305,7 +314,9 @@ jobs:
       # schema it never finished reading. MRKIT's copy always built; Mountaineer's
       # did not, until it learnt this.
       - name: Rush build
-        run: node common/scripts/install-run-rush.js build --to ${{ needs.plan.outputs.project }}
+        env:
+          PROJECT: ${{ needs.plan.outputs.project }}
+        run: node common/scripts/install-run-rush.js build --to "$PROJECT"
 
       # 1) Pure file check — journal/snapshot integrity + the `when`-ordering guard
       #    that catches a freshly-merged migration whose `when` slipped below an
