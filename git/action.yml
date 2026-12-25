@@ -34,9 +34,11 @@ runs:
       shell: bash
       env:
         GITHUB_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        GIT_USER_NAME: ${{ inputs.GIT_USER_NAME }}
+        GIT_USER_EMAIL: ${{ inputs.GIT_USER_EMAIL }}
       run: |
-        git config user.name "${{ inputs.GIT_USER_NAME }}"
-        git config user.email "${{ inputs.GIT_USER_EMAIL }}"
+        git config user.name "$GIT_USER_NAME"
+        git config user.email "$GIT_USER_EMAIL"
         # actions/checkout leaves GITHUB_TOKEN in an extraheader, and git sends that before it ever
         # asks a credential helper — so without this the push goes out as github-actions[bot], which
         # the org rulesets do not let through. The release App is the only CI identity they bypass.

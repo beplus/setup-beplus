@@ -144,6 +144,18 @@ runs:
         set -euo pipefail
         beplus infra resolve --githubOutput >> "$GITHUB_OUTPUT"
 
+    # Pinned, and pinned in ONE place: the root package.json devDependency, which
+    # `infra resolve` reads. `aws-cdk@^2` — what this replaced — resolves to
+    # whatever npm published this morning, so the CLI that deployed prod
+    # yesterday is not the CLI deploying it today. Installed before the job has AWS
+    # credentials, and with no install script: aws-cdk has none.
+    - name: Install the pinned CDK CLI
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm install --location=global --ignore-scripts "aws-cdk@${{ steps.resolve.outputs.cdk-version }}"
+        cdk --version
+
     # Nothing above this line has AWS credentials, and the resolve step is where
     # `destroy` is refused — so a refused destroy never even gets a token.
     - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
@@ -163,17 +175,6 @@ runs:
     - name: Rush build
       shell: bash
       run: node common/scripts/install-run-rush.js build --to ${{ steps.resolve.outputs.rush-name }}
-
-    # Pinned, and pinned in ONE place: the root package.json devDependency, which
-    # `infra resolve` reads. `aws-cdk@^2` — what this replaced — resolves to
-    # whatever npm published this morning, so the CLI that deployed prod
-    # yesterday is not the CLI deploying it today.
-    - name: Install the pinned CDK CLI
-      shell: bash
-      run: |
-        set -euo pipefail
-        npm install --location=global "aws-cdk@${{ steps.resolve.outputs.cdk-version }}"
-        cdk --version
 
     # Which stacks this app actually synthesizes. Several are conditional on
     # config — the alerts stacks, the release-deploy role, the cost guardrails,

@@ -33,8 +33,11 @@ const dryRun = args.includes('--dry-run');
 const slug = flag('slug') ?? '';
 const userconfig = flag('userconfig');
 
-/** Words a project's slug may not be: npm's and this pipeline's own dist-tags, and libraries' prerelease line. */
-const RESERVED = ['latest', 'dev', 'stage', 'prod', 'next', 'catch-up'];
+/**
+ * Words a project's slug may not be: npm's and this pipeline's own dist-tags, and the prerelease lines a library may
+ * release from dev. pr-gate/prerelease-pins.mjs and library-publish.yml's promotion hold the same list.
+ */
+const RESERVED = ['latest', 'dev', 'stage', 'prod', 'next', 'catch-up', 'alpha', 'beta', 'rc', 'canary'];
 
 function fail(message) {
   console.error(`::error title=Project prerelease::${message}`);
@@ -46,7 +49,7 @@ function fail(message) {
 if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(slug) || slug.length > 40 || !/[a-z]/.test(slug) || /^v\d/.test(slug)) {
   fail(`"${slug}" is not a project's slug: lower-case letters, digits and dashes, with a letter, at most 40 (effort/<slug>).`);
 }
-if (RESERVED.includes(slug)) fail(`"${slug}" is a dist-tag this pipeline uses already: name the project otherwise.`);
+if (RESERVED.includes(slug)) fail(`"${slug}" is a dist-tag or a prerelease line of the libraries' own: name the project otherwise.`);
 
 const readJsonc = (file) => {
   const keepStrings = (match) => (match[0] === '"' ? match : '');

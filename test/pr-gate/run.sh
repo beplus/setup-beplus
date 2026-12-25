@@ -18,16 +18,19 @@ always="$(yq '.inputs.always.default' "$action")"
 # A fake gh: `pulls?base=<b>` answers the PRs based on <b>, `pulls?head=<owner>:<h>` the PR
 # whose head is <h>, from $work/prs (number base head repo [draft] per line; draft defaults to
 # false). FAIL_GH makes it fail; FAIL_HEAD=<h> fails every lookup of <h>, and with
-# FAIL_ONCE=<file> only the first.
+# FAIL_ONCE=<file> only the first. A PR's head commit is `sha-<h>`, and `compare/<a>...<b>` answers
+# "ahead" (b holds a), or "diverged" when $BEHIND names b's branch (with BEHIND_ONCE=<file>, only the first time), or
+# fails with FAIL_COMPARE.
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" << 'EOF'
 #!/usr/bin/env bash
 [[ -n "${FAIL_GH:-}" ]] && { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
-base="" head="" jq=""
+base="" head="" jq="" compare=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -f) case "$2" in base=*) base="${2#base=}" ;; head=*) head="${2#*:}" ;; esac; shift 2 ;;
     --jq) jq="$2"; shift 2 ;;
+    repos/*/compare/*) compare="${1##*...sha-}"; shift ;;
     *) shift ;;
   esac
 done
@@ -35,12 +38,20 @@ if [[ -n "${FAIL_HEAD:-}" && "$head" == "$FAIL_HEAD" ]] && { [[ -z "${FAIL_ONCE:
   [[ -z "${FAIL_ONCE:-}" ]] || touch "$FAIL_ONCE"
   echo "HTTP 502: Bad Gateway" >&2; exit 1
 fi
+if [[ -n "$compare" ]]; then
+  [[ -z "${FAIL_COMPARE:-}" ]] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
+  status=ahead
+  if [[ " ${BEHIND:-} " == *" $compare "* && ! -e "${BEHIND_ONCE:-/nonexistent}" ]]; then
+    status=diverged; [[ -z "${BEHIND_ONCE:-}" ]] || touch "$BEHIND_ONCE"
+  fi
+  printf '{"status":"%s"}' "$status" | jq -r "$jq"; exit
+fi
 json="["
 sep=""
 while read -r n b h r d; do
   [[ -z "$n" ]] && continue
   if { [[ -n "$base" && "$b" == "$base" ]] || [[ -n "$head" && "$h" == "$head" ]]; }; then
-    json+="$sep{\"number\":$n,\"draft\":${d:-false},\"base\":{\"ref\":\"$b\"},\"head\":{\"ref\":\"$h\",\"repo\":{\"full_name\":\"$r\"}}}"
+    json+="$sep{\"number\":$n,\"draft\":${d:-false},\"base\":{\"ref\":\"$b\"},\"head\":{\"ref\":\"$h\",\"sha\":\"sha-$h\",\"repo\":{\"full_name\":\"$r\"}}}"
     sep=","
   fi
 done < "$PRS"
@@ -49,6 +60,12 @@ printf '%s' "$json" | jq -r "$jq"
 EOF
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH" PRS="$work/prs"
+# What the action hands the step: `base-branches`, `pins-base` and the repository's default branch.
+bases="$(yq '.inputs.base-branches.default + " " + .inputs.pins-base.default' "$action") trunk"
+export BASES="$bases"
+# The wait before a PR above that does not hold this one is asked for again.
+export SETTLE_SECONDS=0
+# The steps run as GitHub runs `shell: bash`: with -e and pipefail.
 
 failures=0
 has() { # <case> <key> <wanted substring> <outputs file>
@@ -66,7 +83,7 @@ stack() { # <case> <draft> <head> <base> <want decided> <want run|root> [head re
   local out="$work/out"
   : > "$out"
   GITHUB_OUTPUT="$out" EVENT=pull_request REPO=o/r OWNER=o DRAFT="$2" NUMBER=9 HEAD_REF="$3" \
-    HEAD_REPO="${7:-o/r}" BASE_REF="$4" STACK=top-only bash "$work/stack.sh" > /dev/null 2>&1
+    HEAD_SHA="sha-$3" HEAD_REPO="${7:-o/r}" BASE_REF="$4" STACK=top-only bash -eo pipefail "$work/stack.sh" > /dev/null 2>&1
   expect "$1" decided "$5" "$out"
   if [[ "$5" == true ]]; then expect "$1" run "$6" "$out"; else expect "$1" root "$6" "$out"; fi
 }
@@ -117,13 +134,24 @@ has "…and its reason names the top past the draft" reason "#11 (ready) is abov
 stack "the draft in the middle runs nothing" true s r true false
 stack "the ready top past a draft runs, from dev" false t s false dev
 
+# A PR is covered only by one whose head holds its head: b was pushed after c, or c never held b.
+BEHIND=c stack "a PR whose new commit the top does not hold runs its own checks" false b a false dev
+expect "…and names the one above" behind "#3" "$work/out"
+BEHIND=t stack "the same past a draft" false r dev false dev
+expect "…and names it" behind "#11" "$work/out"
+BEHIND=c BEHIND_ONCE="$work/behind-once" stack "a stack pushed bottom first: the top holds it when asked again" false b a true false
+[[ -e "$work/behind-once" ]] || { echo "✗ …the top was never behind"; failures=$((failures + 1)); }
+BEHIND=b stack "a PR two below: the ready one on it decides" false a dev false dev
+FAIL_COMPARE=1 stack "GitHub not saying whether the top holds it fails open" false b a false dev
+expect "…and is no PR's \"behind\"" behind "" "$work/out"
+
 out="$work/out"; : > "$out"
-GITHUB_OUTPUT="$out" EVENT=push bash "$work/stack.sh" > /dev/null 2>&1
+GITHUB_OUTPUT="$out" EVENT=push bash -eo pipefail "$work/stack.sh" > /dev/null 2>&1
 expect "a push runs" run true "$out"
 
 : > "$out"
 FAIL_GH=1 GITHUB_OUTPUT="$out" EVENT=pull_request REPO=o/r OWNER=o DRAFT=false NUMBER=1 HEAD_REF=a \
-  HEAD_REPO=o/r BASE_REF=dev STACK=top-only bash "$work/stack.sh" > /dev/null 2>&1
+  HEAD_SHA=sha-a HEAD_REPO=o/r BASE_REF=dev STACK=top-only bash -eo pipefail "$work/stack.sh" > /dev/null 2>&1
 expect "GitHub refusing the list fails open" decided false "$out"
 
 expect "…and takes the PR's base as the root" root dev "$out"
@@ -134,7 +162,7 @@ refuses() { # <case> <head> <base> <wanted substring of the error>
   local log status
   : > "$out"
   log="$(GITHUB_OUTPUT="$out" EVENT=pull_request REPO=o/r OWNER=o DRAFT=false NUMBER=9 HEAD_REF="$2" RETRY_SECONDS=0 \
-    HEAD_REPO=o/r BASE_REF="$3" STACK=top-only bash "$work/stack.sh" 2>&1)"
+    HEAD_SHA="sha-$2" HEAD_REPO=o/r BASE_REF="$3" STACK=top-only bash -eo pipefail "$work/stack.sh" 2>&1)"
   status=$?
   if [[ $status -ne 0 && "$log" == *"::error"*"$4"* && -z "$(sed -n '/^root=/p' "$out")" ]]; then
     echo "✓ $1 (exit $status, no root, \"$4\")"
@@ -161,6 +189,31 @@ unset FAIL_HEAD FAIL_ONCE RETRY_SECONDS
 printf '%s\n' "1 k3 k1 o/r" "2 k1 k2 o/r" "3 k2 k3 o/r" "4 k3 top o/r" > "$PRS"
 refuses "bases in a circle are refused" top k3 "go round in a circle"
 
+# A base branch is the floor: a release PR (dev -> main) with stacks on dev moves no stack's root, and is in no stack.
+cat > "$PRS" << 'EOF'
+1 main dev o/r
+2 dev a o/r
+3 a b o/r
+4 prod stage o/r
+5 stage hotfix o/r
+6 main trunk o/r
+7 trunk z o/r
+EOF
+stack "an open dev -> main leaves a stack's root at dev" false b a false dev
+stack "…and a lone PR's" false x dev false dev
+stack "an open stage -> prod leaves a hotfix's root at stage" false hotfix stage false stage
+stack "the repository's default branch is a floor too" false z trunk false trunk
+stack "the release PR itself runs: the PRs into dev are not above it" false dev main false main
+cat >> "$PRS" << 'EOF'
+8 _versions/v2.53.0 feature o/r
+9 _versions/v2.54.0 other o/r
+10 main _versions/v2.54.0 o/r
+EOF
+stack "a PR into a release branch: that branch is its root" false feature _versions/v2.53.0 false _versions/v2.53.0
+stack "…and with the release branch's own PR open, that one's base" false other _versions/v2.54.0 false main
+stack "the release branch's PR is covered by a ready one that holds its head" false _versions/v2.54.0 main true false
+BASES="dev trunk" stack "a caller's own base branches decide" false hotfix stage false prod
+
 # Decide: a repository whose dev has one commit, and a stack two commits ahead of it.
 repo="$work/repo"
 git init -q -b dev "$repo"
@@ -175,14 +228,14 @@ head_sha="$(git -C "$repo" rev-parse HEAD)"
 decide() { # <case> <projects> <paths> <want run>
   : > "$out"
   (cd "$repo" && GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=false FETCHED="${FETCHED-true}" ROOT=dev NUMBER=9 \
-    HEAD_SHA="$head_sha" PROJECTS="$2" PATHS="$3" ALWAYS="$always" bash "$work/decide.sh" > /dev/null 2>&1)
+    HEAD_SHA="$head_sha" PROJECTS="$2" PATHS="$3" ALWAYS="$always" bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1)
   expect "$1" run "$4" "$out"
 }
 
 decide "the top with no project or path runs" "" "" true
 : > "$out"
 (cd "$repo" && GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=false ROOT=dev NUMBER=6 DRAFTS="#7" \
-  HEAD_SHA="$head_sha" PROJECTS="" PATHS="" ALWAYS="$always" bash "$work/decide.sh" > /dev/null 2>&1)
+  HEAD_SHA="$head_sha" PROJECTS="" PATHS="" ALWAYS="$always" bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1)
 expect "a PR with only drafts above runs" run true "$out"
 has "…and says why" reason "Only drafts are above #6 (#7)" "$out"
 decide "a path the stack changes runs" "" "packages/apps/desktop/*" true
@@ -196,7 +249,39 @@ head_sha="$(git -C "$repo" rev-parse HEAD)"
 decide "a workflow change runs whatever the paths" "" "packages/apps/console/*" true
 
 : > "$out"
-GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=true RUN=false REASON=draft bash "$work/decide.sh" > /dev/null 2>&1
+(cd "$repo" && GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=false ROOT=dev NUMBER=6 BEHIND="#7" \
+  HEAD_SHA="$head_sha" PROJECTS="" PATHS="" ALWAYS="$always" bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1)
+expect "a PR the one above does not hold runs" run true "$out"
+has "…and says why" reason "#7 is above #6 but does not hold its head ${head_sha:0:8}" "$out"
+
+# A name git would quote: not plain ASCII, or with a quote or a line break in it.
+git -C "$repo" checkout -q -b names dev
+mkdir -p "$repo/packages/data/migrations" "$repo/docs"
+echo a > "$repo/packages/data/migrations/2026é.sql"
+git -C "$repo" add -A && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m accent
+head_sha="$(git -C "$repo" rev-parse HEAD)"
+decide "a changed file with an accent in its name matches its glob" "" "packages/data/*" true
+has "…and the reason names it" reason "2026é.sql" "$out"
+git -C "$repo" checkout -q -b quoted dev
+echo a > "$repo/docs/a \"b\".md"; echo a > "$repo/docs/a"$'\t'"b.md"; echo a > "$repo/docs/x"$'\n'"run=false"
+git -C "$repo" add -A && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m quotes
+head_sha="$(git -C "$repo" rev-parse HEAD)"
+decide "a changed file with a quote in its name does too" "" 'docs/a "b".md' true
+decide "…and one with a tab" "" $'docs/a\tb.md' true
+decide "a line break in a name writes no second answer" "" "docs/x*" true
+[[ "$(grep -c '^run=' "$out")" == 1 ]] && echo "✓ …one run= line" || { echo "✗ …$(grep -c '^run=' "$out") run= lines"; failures=$((failures + 1)); }
+
+# What every install reads runs everything.
+for file in common/config/rush/.pnpmfile.cjs common/autoinstallers/rush-lint/package.json; do
+  git -C "$repo" checkout -q -B config dev
+  mkdir -p "$repo/$(dirname "$file")"; echo a > "$repo/$file"
+  git -C "$repo" add -A && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m config
+  head_sha="$(git -C "$repo" rev-parse HEAD)"
+  decide "$file runs whatever the paths" "" "packages/apps/console/*" true
+done
+
+: > "$out"
+GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=true RUN=false REASON=draft bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1
 expect "an answer the stack step gave stands" run false "$out"
 
 # The prerelease-pin check (AR-D14) has its own cases.

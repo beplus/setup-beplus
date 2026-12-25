@@ -1,16 +1,26 @@
 # Setup beplus Provisioning (GitHub Action)
 
-Composite GitHub Action that configures AWS credentials via OIDC and installs beplus Provisioning tools with optional plugins.
+Composite GitHub Action that installs beplus Provisioning at a pinned version, with optional plugins, configures AWS credentials via OIDC and runs it.
 
 ---
 
 ## What it does
 
-1. Configures AWS credentials using OIDC (OpenID Connect) for secure, keyless authentication
-2. Constructs the IAM role ARN dynamically based on org, repo, and branch
+1. Installs `@beplus/provisioning` globally, and the plugins its inputs ask for (e.g. `@beplus/provisioning-plugin-mobile`)
+2. Configures AWS credentials using OIDC (OpenID Connect) for secure, keyless authentication, with the IAM role ARN built from org, repo, and branch
 3. Verifies AWS identity
-4. Installs `@beplus/provisioning` globally
-5. Conditionally installs provisioning plugins based on inputs (e.g., `@beplus/provisioning-plugin-mobile`)
+4. Runs `beplus-provision`
+
+The install comes first, so nothing it downloads or runs holds the provisioning role. It is held to:
+
+- **An exact version.** The one pinned in `action.yml` (`PINNED_VERSION`), or `BE_PROVISIONING_VERSION`; a range or a
+  tag fails the run. A release of beplus Provisioning reaches nobody by itself: whoever releases it changes the pin
+  here, and the `v2` tag moves.
+- **The private registry.** npm must map `@beplus` to one, or the run fails before it installs anything. That mapping
+  comes from the [`cli`](../cli/README.md) action with `BE_NPM_AUTH: true`, which this action needs before it.
+- **No install scripts**, but one: a `@beplus-serverless` Lambda is published without its bundle and makes it when it
+  is installed (`beplus i aws lambda bundle`), so those packages' scripts run, and no other's. That command runs an
+  `npm install` of the Lambda's own dependencies, before the AWS credentials too.
 
 ---
 
@@ -20,6 +30,7 @@ Composite GitHub Action that configures AWS credentials via OIDC and installs be
 |------|----------|---------|-------------|
 | `AWS_REGION` | No | `us-east-1` | AWS region to use |
 | `BE_AWS_ACCOUNT_ID` | Yes | - | AWS Account ID where to install beplus Provisioning |
+| `BE_PROVISIONING_VERSION` | No | the version pinned in `action.yml` | Exact version of `@beplus/provisioning` and its plugins |
 | `BE_PROVISIONING_PLUGIN_MOBILE_ENABLED` | No | `false` | Whether to install the Mobile plugin |
 
 ---
@@ -43,6 +54,9 @@ arn:aws:iam::{BE_AWS_ACCOUNT_ID}:role/github-actions-{org}-{repo}-{branch}-provi
 ---
 
 ## Usage
+
+Each example needs the `cli` action with `BE_NPM_AUTH: true` before it, as in the
+[full workflow](#full-workflow-example).
 
 ### Minimal usage
 
@@ -110,9 +124,6 @@ jobs:
         with:
           BE_AWS_ACCOUNT_ID: ${{ vars.BE_AWS_ACCOUNT_ID }}
           BE_PROVISIONING_PLUGIN_MOBILE_ENABLED: ${{ vars.BE_PROVISIONING_PLUGIN_MOBILE_ENABLED }}
-
-      - name: Run provisioning
-        run: beplus-provision
 ```
 
 ---

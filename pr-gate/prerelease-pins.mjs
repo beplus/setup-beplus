@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Every prerelease a repository pins (pr-gate's `pins` step, AR-D14): each dependency in every package.json (none
-// under node_modules or common/temp) and Rush's common-versions.json whose version has a prerelease, one line each:
+// under node_modules or common/temp), in Rush's common-versions.json and in pnpm-config.json's globalOverrides whose
+// version has a prerelease, one line each:
 //
 //   <file>\t<package>\t<spec>\t<prerelease id>
 //
-// The prerelease id is the first identifier after the `-` (`0.3.2-review.1` → `review`). `workspace:`, `file:`,
-// `link:`, git and URL specs are not versions and are skipped; `npm:<name>@<version>` is read as its version.
+// The prerelease id is the first identifier after the `-` (`0.3.2-review.1` → `review`); a range that names several
+// versions (`0.1.0-next.0 || 0.3.2-review.1`) gets a line for each id. A dist-tag (`review`) is its own id: an effort
+// publishes under the dist-tag of its slug. `workspace:`, `file:`, `link:`, git and URL specs are not versions and are
+// skipped; `npm:<name>@<version>` is read as its version. Not read: .pnpmfile.cjs, which is code, and the lockfile.
 //
 //   node prerelease-pins.mjs [root]
 import fs from 'node:fs';
@@ -28,13 +31,19 @@ const readJsonc = (file) => {
   }
 };
 
-/** The prerelease id of a version spec, or undefined when it pins no prerelease. */
-function prereleaseId(spec) {
+/** Dist-tags no effort has: project-prerelease refuses them as a slug. */
+const NOT_AN_EFFORT = new Set(['latest', 'dev', 'stage', 'prod', 'next', 'catch-up', 'alpha', 'beta', 'rc', 'canary']);
+
+/** The prerelease ids of a version spec: none when it pins no prerelease. */
+function prereleaseIds(spec) {
   let s = String(spec).trim();
-  if (/^(workspace|file|link|git|git\+[a-z]+|https?|github):/.test(s) || s.includes('/') && !s.startsWith('npm:')) return undefined;
+  if (/^(workspace|file|link|git|git\+[a-z]+|https?|github):/.test(s) || s.includes('/') && !s.startsWith('npm:')) return [];
   if (s.startsWith('npm:')) s = s.slice(s.lastIndexOf('@') + 1);
-  const m = /(?:^|[\s^~=<>v])(\d+)\.(\d+)\.(\d+)-([0-9A-Za-z-]+)/.exec(` ${s}`);
-  return m ? m[4] : undefined;
+  // A slug, as project-prerelease takes one: `x`, `1` and `v2` are ranges.
+  if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(s) && /[a-z]/.test(s) && s !== 'x' && !/^v\d/.test(s)) {
+    return NOT_AN_EFFORT.has(s) ? [] : [s];
+  }
+  return [...new Set([...` ${s}`.matchAll(/[\s^~=<>v|]\d+\.\d+\.\d+-([0-9A-Za-z-]+)/g)].map((m) => m[1]))];
 }
 
 function* packageJsons(dir) {
@@ -50,8 +59,7 @@ function* packageJsons(dir) {
 
 const lines = [];
 const add = (file, name, spec) => {
-  const id = prereleaseId(spec);
-  if (id) lines.push([path.relative(root, file), name, spec, id].join('\t'));
+  for (const id of prereleaseIds(spec)) lines.push([path.relative(root, file), name, spec, id].join('\t'));
 };
 for (const file of packageJsons(root)) {
   const pkg = readJsonc(file);
@@ -64,5 +72,9 @@ if (fs.existsSync(common)) {
   for (const field of ['preferredVersions', 'allowedAlternativeVersions']) {
     for (const [name, value] of Object.entries(versions[field] ?? {})) for (const spec of [value].flat()) add(common, name, spec);
   }
+}
+const pnpm = path.join(root, 'common/config/rush/pnpm-config.json');
+if (fs.existsSync(pnpm)) {
+  for (const [name, spec] of Object.entries(readJsonc(pnpm)?.globalOverrides ?? {})) add(pnpm, name, spec);
 }
 if (lines.length) process.stdout.write(`${lines.join('\n')}\n`);

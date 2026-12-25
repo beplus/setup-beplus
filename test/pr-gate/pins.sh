@@ -43,7 +43,12 @@ cat > "$repo/apps/console/package.json" << 'JSON'
     "@beplus/uix": "^1.2.0",
     "@beplus/lib": "workspace:*",
     "@beplus/ai": "0.1.0-next.14",
-    "aliased": "npm:@beplus/agents@~2.0.1-landed.3"
+    "aliased": "npm:@beplus/agents@~2.0.1-landed.3",
+    "@beplus/two": "0.1.0-next.0 || 1.2.4-second.3",
+    "@beplus/tagged": "by-tag",
+    "@beplus/floats": "latest",
+    "any": "x",
+    "major": "v2"
   },
   "devDependencies": { "from-git": "github:o/thing#v1.0.0-review.1" }
 }
@@ -59,21 +64,27 @@ cat > "$repo/common/config/rush/common-versions.json" << 'JSON'
 }
 JSON
 
+echo '{ /* JSONC */ "globalOverrides": { "@beplus/agents": "2.0.1-override.1" } }' > "$repo/common/config/rush/pnpm-config.json"
+
 # The pins the script finds.
 pins="$(node "$script" "$repo")"
 lines() { printf '%s\n' "$pins" | grep -c "$1"; }
 [[ "$(lines $'\treview$')" == 1 ]] && ok "an exact prerelease pin, once (node_modules and common/temp are not the repository's)" || no "review pins: $pins"
-[[ "$(lines $'\tnext$')" == 1 ]] && ok "next.N is found (the step lets it through)" || no "next: $pins"
+[[ "$(lines $'\tnext$')" == 2 ]] && ok "next.N is found (the step lets it through)" || no "next: $pins"
 [[ "$(lines $'\tlanded$')" == 1 ]] && ok "an npm: alias is read as its version" || no "alias: $pins"
 [[ "$(lines $'\trules$')" == 1 ]] && ok "a range with a prerelease, in a peer dependency" || no "range: $pins"
 [[ "$(lines $'\tcli$')" == 1 ]] && ok "common-versions.json, as JSONC" || no "common-versions: $pins"
+[[ "$(lines $'\tsecond$')" == 1 ]] && ok "every version of a range, not only its first" || no "second: $pins"
+[[ "$(lines $'\tby-tag$')" == 1 ]] && ok "an effort's dist-tag" || no "by-tag: $pins"
+[[ "$(lines $'\toverride$')" == 1 ]] && ok "pnpm-config.json's globalOverrides" || no "override: $pins"
+[[ "$(printf '%s\n' "$pins" | cut -f 2 | grep -c -xE '@beplus/floats|any|major')" == 0 ]] && ok "latest, x and v2 are no effort's" || no "tags: $pins"
 [[ "$(printf '%s\n' "$pins" | grep -c -E 'workspace|github:|uix|typescript')" == 0 ]] && ok "workspace:, git specs and plain versions are not prerelease pins" || no "too many: $pins"
 
 run() { # <case> <head ref> <want exit> [env…]
   local out="$work/out" summary="$work/summary" code
   : > "$out"; : > "$summary"; : > "$CALLS"
   (cd "$repo" && env "${@:4}" GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$summary" REPO=o/r NUMBER=42 HEAD_REF="$2" BASE=dev SCRIPT="$script" \
-    bash "$work/pins.sh" > "$work/log" 2>&1)
+    bash -eo pipefail "$work/pins.sh" > "$work/log" 2>&1)
   code=$?
   [[ "$code" == "$3" ]] && ok "$1 (exit $code)" || no "$1: exit $code, want $3: $(cat "$work/log")"
 }
@@ -101,6 +112,15 @@ grep -q 'could not tell whether effort/review is open' "$work/out" && ok "…and
 rm -rf "$repo" && mkdir -p "$repo" && echo '{ "dependencies": { "a": "1.0.0" } }' > "$repo/package.json"
 run "no prerelease pin: it passes" claude/x 0 FAIL_GH=1
 [[ -s "$CALLS" ]] && no "GitHub was asked" || ok "…without asking GitHub"
+
+# A slug project-prerelease refuses is no effort's here either.
+words() { sed -n "s/^const $1 = .*\[\(.*\)\].*/\1/p" "$2"; }
+reserved="$(words RESERVED "$here/../../project-prerelease/prerelease.mjs")"
+[[ -n "$reserved" && "$(words NOT_AN_EFFORT "$script")" == "$reserved" ]] && ok "the reserved slugs are project-prerelease's" || no "reserved: $reserved, here: $(words NOT_AN_EFFORT "$script")"
+
+# The sparse checkout has every file the script reads.
+sparse="$(yq '.runs.steps[] | select(.name == "Fetch the pins") | .with.sparse-checkout' "$action")"
+[[ "$sparse" == *common-versions.json* && "$sparse" == *pnpm-config.json* && "$sparse" == *'**/package.json'* ]] && ok "the checkout brings every file the script reads" || no "sparse: $sparse"
 
 # Where it runs: only a stack whose root is dev, once the stack step has not decided.
 cond="$(yq '.runs.steps[] | select(.id == "pins") | .if' "$action")"
