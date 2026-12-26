@@ -151,7 +151,7 @@ jobs:
     if: >-
       github.ref_type == 'branch' && github.ref_name == 'dev'
       && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: publish packages'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     permissions:
       contents: read
 
@@ -251,13 +251,13 @@ jobs:
       - name: Cache Rush and pnpm
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
+          # library-ci.yml restores this on every pull request. A cache is found by its key AND its
+          # list of paths, so both stay exactly library-ci.yml's (test/workflows.sh).
           path: |
             common/temp
-            ~/.rush
-            ~/.pnpm-store
-          key: ${{ runner.os }}-rush-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-rush-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
           restore-keys: |
-            ${{ runner.os }}-rush-
+            ${{ runner.os }}-${{ runner.arch }}-rush-
 
       - uses: beplus/setup-beplus/cli@v2
         env:
@@ -905,13 +905,13 @@ jobs:
       - name: Cache Rush and pnpm
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
+          # library-ci.yml restores this on every pull request. A cache is found by its key AND its
+          # list of paths, so both stay exactly library-ci.yml's (test/workflows.sh).
           path: |
             common/temp
-            ~/.rush
-            ~/.pnpm-store
-          key: ${{ runner.os }}-rush-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-rush-${{ hashFiles('common/config/rush/pnpm-lock.yaml', 'rush.json') }}
           restore-keys: |
-            ${{ runner.os }}-rush-
+            ${{ runner.os }}-${{ runner.arch }}-rush-
 
       - uses: beplus/setup-beplus/cli@v2
         env:

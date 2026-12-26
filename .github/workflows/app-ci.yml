@@ -136,6 +136,14 @@ on:
         required: false
         type: number
         default: 40
+      runner:
+        description: >-
+          The runner label the `checks` job runs on. Empty (the default): the repository or
+          organization variable BE_RUNNER, then ubuntu-latest. `ubuntu-24.04-arm` is GitHub's
+          2-core arm64 machine; a larger runner is named by its own label.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md): a draft runs nothing, only the top PR of a
@@ -195,7 +203,7 @@ jobs:
   # validated here before a later step uses it as a path or a name.
   plan:
     name: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       directory: ${{ steps.project.outputs.directory }}
       database: ${{ steps.project.outputs.database }}
@@ -338,7 +346,7 @@ jobs:
     # The PR gate's answer; without it, always. Skipped reports "skipped", never pending. A failed
     # `plan` has no answer: the job runs, and fails.
     if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.BE_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     # Where BE_NPM_TOKEN is an environment secret the job has to claim the
@@ -545,7 +553,7 @@ jobs:
     name: secrets
     needs: plan
     if: ${{ !cancelled() && inputs.secret-scan && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true' || needs.plan.outputs.top == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     timeout-minutes: 10
     permissions:
       contents: read

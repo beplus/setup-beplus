@@ -3,7 +3,8 @@
 # an AWS token (SB-R1), a check that cannot be "skipped" by a failure before it (SB-R8), database URLs only where
 # something connects (SB-R11), the docs engine at an exact version and before any AWS credential (SB-R12), no checkout
 # token beside pull request code that needs none (SB-R4, SB-R14), no expression inside a script (SB-R15), and no tag
-# taken for a branch (SB-R16). Needs bash ≥ 4, jq and yq; no network.
+# taken for a branch (SB-R16). And what keeps the minutes down: which jobs run on the small runner, one cache key that is
+# both saved and restored, and library-ci.yml's one job doing what a caller's `packages` and `test` jobs did. Needs bash ≥ 4, jq and yq; no network.
 #
 #   test/workflows.sh
 # shellcheck disable=SC2016 # the expressions below are the workflows' own text
@@ -98,5 +99,61 @@ for job in "provisioning.yml update-provisioning" "library-publish.yml plan" "li
   [[ "$(yq ".jobs.$name.if" "$file")" == *"github.ref_type == 'branch'"* ]] && ok "$file: $name" || bad "$file: $name runs for a tag"
 done
 is "docs-pages.yml: publish-branch" "$(yq '.jobs.build.steps[] | select(.id == "publish") | .env.BRANCH' docs-pages.yml)" "\${{ github.ref_type == 'branch' && github.ref_name || '' }}"
+
+echo "runners: a job that only decides, scans or uploads takes the small one"
+small="\${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}"
+for job in "api-pr.yml plan" "app-ci.yml plan" "app-ci.yml secrets" "db-drift-env.yml plan" "db-migrations-pr.yml plan" "docs-coverage.yml gate" \
+  "docs-pages.yml gate" "docs-pages.yml bucket" "docs-pages.yml package" "infra-diff.yml plan" "infra-diff.yml comment" "library-ci.yml gate" "library-publish.yml plan"; do
+  read -r file name <<< "$job"
+  is "$file: $name" "$(yq ".jobs.$name.runs-on" "$file")" "$small"
+done
+# ubuntu-slim is a container with one core: no service, and 15 minutes at most.
+is "no job there has a service or a longer timeout" "$(for file in *.yml; do yq -o=json '.' "$file" | FILE="$file" jq -r '.jobs | to_entries[] | select((.value["runs-on"] | tostring | test("BE_RUNNER_SMALL")) and (.value.services or ((.value["timeout-minutes"] // 0) | tonumber? // 99) > 15)) | "\(env.FILE) \(.key)"'; done)" ""
+for job in "app-ci.yml checks" "library-ci.yml validate" "rush-cache.yml save"; do
+  read -r file name <<< "$job"
+  is "$file: $name takes the caller's runner, then BE_RUNNER" "$(yq ".jobs.$name.runs-on" "$file")" "\${{ inputs.runner || vars.BE_RUNNER || 'ubuntu-latest' }}"
+done
+
+echo "the library cache: saved as it is restored (a cache is found by its key and its paths)"
+restored="$(yq -o=json '.jobs.validate.steps[] | select(.id == "cache") | .with' library-ci.yml | jq -cS '{path, key, "restore-keys"}')"
+for name in release prerelease; do
+  is "library-publish.yml: $name" "$(JOB="$name" yq -o=json '.jobs[strenv(JOB)].steps[] | select(.name == "Cache Rush and pnpm") | .with' library-publish.yml | jq -cS '{path, key, "restore-keys"}')" "$restored"
+done
+is "rush-cache.yml: the same paths" "$(yq '.jobs.save.steps[] | select(.name == "Save the cache") | .with.path' rush-cache.yml)" "$(jq -r .path <<< "$restored")"
+
+echo "library-ci.yml: a newer push cancels the run it replaces, and only that pull request's"
+is "the group" "$(yq '.jobs.validate.concurrency.group' library-ci.yml)" "library-ci-\${{ github.workflow }}-\${{ github.event.pull_request.number || github.run_id }}"
+
+echo "library-ci.yml: the packages, from rush.json or the caller"
+mkdir -p "$work/repo"
+cat > "$work/repo/rush.json" <<'JSON'
+/* block */ {
+  "$schema": "https://developer.microsoft.com/json-schemas/rush/v5/rush.schema.json", // a URL, no comment
+  "projects": [
+    { "packageName": "@x/a", "projectFolder": "packages/a", "shouldPublish": true },
+    { "packageName": "@x/site", "projectFolder": "packages/site" },
+    // { "packageName": "@x/old", "projectFolder": "packages/old", "shouldPublish": true },
+    { "packageName": "@x/b", "projectFolder": "packages/b", "versionPolicyName": "lib", },
+    { "packageName": "@x/c", "projectFolder": "packages/c", "versionPolicyName": "lib" },
+  ],
+}
+JSON
+for name in a b c; do mkdir -p "$work/repo/packages/$name"; echo "{ \"name\": \"@x/$name\", \"private\": $([ "$name" = c ] && echo true || echo false) }" > "$work/repo/packages/$name/package.json"; done
+packages() { yq '.jobs.validate.steps[] | select(.name == "The packages it publishes") | .run' library-ci.yml > "$work/packages.sh"; : > "$work/env"; (cd "$work/repo" && GITHUB_ENV="$work/env" PACKAGES="$1" bash -e "$work/packages.sh" > /dev/null) && sed '1d;$d' "$work/env" | grep . | paste -sd, -; }
+is "none given: every project it publishes, by shouldPublish or a version policy, and no private one" "$(packages "")" "packages/a,packages/b"
+is "given: the caller's" "$(packages $'packages/only\n')" "packages/only"
+
+echo "library-ci.yml: checks"
+step library-ci.yml validate "Checks"; cp "$work/step.sh" "$work/checks.sh"
+checks() { : > "$work/summary"; (cd "$work/repo" && GITHUB_STEP_SUMMARY="$work/summary" CHECKS="$1" bash "$work/checks.sh" > "$work/out" 2>&1); }
+if checks $'# a comment\n\ntrue\necho "a | b" | grep -q b'; then ok "all pass"; else bad "passing checks fail: $(cat "$work/out")"; fi
+if checks $'false\ncat\ntouch after'; then bad "a failed check passes"; elif [ -f "$work/repo/after" ]; then ok "a failed check fails the job, after the rest have run"; else bad "a failed check stops the rest"; fi
+if checks "# nothing"; then bad "a list with no command passes"; else ok "a list with no command is refused"; fi
+
+echo "library-ci.yml: Postgres"
+step library-ci.yml validate "Point the suites at the Postgres service"; cp "$work/step.sh" "$work/url.sh"
+url() { : > "$work/env"; GITHUB_ENV="$work/env" VARIABLE="$1" bash -e "$work/url.sh" > /dev/null; }
+if url FLOWS_TEST_URL; then is "the variable" "$(cat "$work/env")" "FLOWS_TEST_URL=postgres://pg:pg@localhost:5432/library"; else bad "FLOWS_TEST_URL is refused"; fi
+for name in PATH "A_URL B" $'A=1\nB_URL'; do if url "$name" || [ -s "$work/env" ]; then bad "\"$name\" is taken for a variable's name"; else ok "\"${name//$'\n'/\\n}\" is refused"; fi; done
 
 exit "$failed"
