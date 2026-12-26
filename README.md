@@ -174,10 +174,8 @@ and a line in the job summary saying no tests ran, and the step passes. Until
 v2.18.0 the step only echoed "Tests will be added in the future", so a library
 without a `test` job of its own ran its tests on developers' machines only.
 
-It is off by default, because the libraries that already had a bulk `test` run it
-in a `test` job of their own (actions, ai, i18n, kb, mind, flows, workbench, …),
-several against a Postgres or Neo4j service that this job does not start. Turn it
-on in a library that has no such job:
+It is off by default. Turn it on rather than write a `test` job beside this one:
+that job installs and builds the repository a second time.
 
 ```yaml
     uses: beplus/setup-beplus/.github/workflows/library-ci.yml@v2
@@ -190,6 +188,48 @@ on in a library that has no such job:
 A project without a `test` script is skipped only if the command says
 `"ignoreMissingScript": true`; give a project that needs tools the runner lacks
 (the Smithy CLI, say) no `test` script, or a separate one.
+
+#### One job for a library
+
+A library's `ci.yml` is one call. What its own `gate`, `packages` and `test` jobs
+did, this workflow does, on one install and one build:
+
+```yaml
+jobs:
+  validate:
+    uses: beplus/setup-beplus/.github/workflows/library-ci.yml@v2
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    secrets: inherit
+    with:
+      # no `packages`: every project rush.json publishes
+      cache: true
+      pr-gate: true
+      postgres-url-variable: FLOWS_TEST_URL # a throwaway Postgres 16, its address in this variable
+      checks: |
+        node common/scripts/install-run-rush.js typecheck
+        node common/scripts/install-run-rush.js test --verbose
+        node common/scripts/install-run-rush.js check:topology
+```
+
+A newer push to the pull request cancels the check it replaces.
+
+### Which machine a job runs on
+
+GitHub bills each job by the whole minute, so a job of ten seconds costs a minute.
+
+| Jobs | Runner | To change it |
+|---|---|---|
+| The ones that only decide, scan or upload (`gate`, `plan`, `secrets`, `comment`, the docs uploads) | `ubuntu-slim`: 1 core, a third of the price, 15 minutes at most | the variable `BE_RUNNER_SMALL` |
+| `app-ci.yml`'s checks, `library-ci.yml`'s Validate Changes, `rush-cache.yml` | `ubuntu-latest` | the input `runner`, else the variable `BE_RUNNER` |
+| The rest | `ubuntu-latest` | |
+
+Both variables are a repository's or an organization's. `BE_RUNNER_SMALL=ubuntu-latest`
+puts the small jobs back without a change to any workflow, and `BE_RUNNER=ubuntu-24.04-arm`
+tries a repository on arm64. A dependency cache is per architecture: `rush-cache.yml` takes the
+same `runner`.
 
 #### One version per commit, built once, promoted
 

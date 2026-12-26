@@ -101,7 +101,7 @@ jobs:
   # list of CDK apps lives in one file rather than in three.
   plan:
     name: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     permissions:
       contents: read
       pull-requests: read # the PR gate
@@ -231,7 +231,7 @@ jobs:
     name: comment
     needs: [plan, diff]
     if: always() && github.event_name == 'pull_request' && (needs.plan.result == 'failure' || (needs.plan.result == 'success' && needs.plan.outputs.run == 'true'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     permissions:
       contents: read
       pull-requests: write

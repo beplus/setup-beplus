@@ -23,9 +23,13 @@ on:
   workflow_call:
     inputs:
       packages:
-        description: "Newline-separated package directories this repo publishes (BE_PACKAGES)."
-        required: true
+        description: >-
+          Newline-separated package directories this repo publishes (BE_PACKAGES). Empty (the
+          default): every project rush.json publishes (`shouldPublish` or a version policy, and not
+          private), as library-publish.yml reads them, so a new package changes no workflow.
+        required: false
         type: string
+        default: ""
       node-version:
         description: "Node.js version. Empty uses the repository variable BE_NODE_VERSION, then 22.14."
         required: false
@@ -91,6 +95,37 @@ on:
         required: false
         type: boolean
         default: false
+      checks:
+        description: >-
+          More checks, one command per line, each run with bash at the repository's root after the
+          build (and after `tests`): the type check, the layer check, tests that need a wrapper.
+          Every check runs, even after one has failed; the job fails if any did. Blank lines and
+          lines starting with `#` are skipped. One job installs and builds once, where a `test` job
+          of the caller's own did both again.
+        required: false
+        type: string
+        default: ""
+      postgres-url-variable:
+        description: >-
+          Start a throwaway Postgres 16 beside the job, and give `tests` and `checks` its address in
+          this environment variable (FLOWS_TEST_URL). Its login may create databases. Empty (the
+          default): no Postgres.
+        required: false
+        type: string
+        default: ""
+      timeout-minutes:
+        description: "The Validate Changes job's timeout."
+        required: false
+        type: number
+        default: 60
+      runner:
+        description: >-
+          The runner label the Validate Changes job runs on. Empty (the default): the repository or
+          organization variable BE_RUNNER, then ubuntu-latest. `ubuntu-24.04-arm` is GitHub's
+          2-core arm64 machine; a larger runner is named by its own label.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md): a draft runs nothing, and only the top PR
@@ -115,7 +150,7 @@ jobs:
   gate:
     name: PR gate
     if: inputs.pr-gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       run: ${{ steps.gate.outputs.run }}
       root: ${{ steps.gate.outputs.root }}
@@ -135,7 +170,16 @@ jobs:
     needs: gate
     # Without the gate (skipped), always; with it, its answer.
     if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true' || needs.gate.outputs.refused == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.BE_RUNNER || 'ubuntu-latest' }}
+
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+
+    # A newer push to the same pull request cancels the run it replaces. Here and not in each caller, so
+    # every library has it. Only this job: a cancelled gate would fail the check it decides. A run that
+    # is no pull request's is alone in its group.
+    concurrency:
+      group: library-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
 
     # The environment of the branch the stack leaves from: a stack's top PR is based on
     # the PR below it, whose branch is no environment.
@@ -143,7 +187,22 @@ jobs:
 
     env:
       BE_ENVIRONMENT: ${{ vars.BE_ENVIRONMENT }}
-      BE_PACKAGES: ${{ inputs.packages }}
+
+    # A service whose image is empty is not started, so without `postgres-url-variable` there is none.
+    services:
+      postgres:
+        image: ${{ inputs.postgres-url-variable != '' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: pg
+          POSTGRES_PASSWORD: pg
+          POSTGRES_DB: library
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pg"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       # A check whose gate failed fails: "skipped" would pass for a required check.
@@ -180,8 +239,33 @@ jobs:
         with:
           node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}
 
+      - name: The packages it publishes
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PACKAGES//[[:space:]]/}" ]; then
+            # rush.json is JSONC: a string is matched first and kept whole, so a URL is no comment.
+            PACKAGES="$(node -e '
+              const keep = (match) => (match[0] === "\"" ? match : "");
+              const text = require("fs").readFileSync("rush.json", "utf8")
+                .replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, keep)
+                .replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, keep);
+              const shared = (folder) => !JSON.parse(require("fs").readFileSync(`${folder}/package.json`, "utf8")).private;
+              const folders = JSON.parse(text).projects.filter((p) => p.shouldPublish || p.versionPolicyName).map((p) => p.projectFolder).filter(shared);
+              process.stdout.write(folders.join("\n"));
+            ')"
+          fi
+          printf '%s\n' "$PACKAGES"
+          {
+            echo "BE_PACKAGES<<__PACKAGES__"
+            printf '%s\n' "$PACKAGES"
+            echo "__PACKAGES__"
+          } >> "$GITHUB_ENV"
+
       # Restored on every run, saved only off a pull request: a PR's cache is scoped to its
-      # own ref, so no other PR reads it (rush-cache.yml saves the one they all read).
+      # own ref, so no other PR reads it (library-publish.yml's release on dev saves the one they
+      # all read, under this key and this list of paths).
       - name: Restore the Rush and pnpm cache
         if: inputs.cache
         id: cache
@@ -281,6 +365,18 @@ jobs:
       - name: Build packages
         run: node ./common/scripts/install-run-rush.js rebuild --verbose
 
+      # Only now, so neither the install nor the build sees a database.
+      - name: Point the suites at the Postgres service
+        if: inputs.postgres-url-variable != ''
+        env:
+          VARIABLE: ${{ inputs.postgres-url-variable }}
+        run: |
+          if ! [[ "$VARIABLE" =~ ^[A-Z][A-Z0-9_]*_URL$ ]]; then
+            echo "::error::the \`postgres-url-variable\` input: \"$VARIABLE\" is not a variable's name ending in _URL."
+            exit 1
+          fi
+          echo "$VARIABLE=postgres://pg:pg@localhost:5432/library" >> "$GITHUB_ENV"
+
       # Always present, so a caller's enabled steps stay those of the file it replaced
       # (scripts/verify-callers.mjs); `tests` decides inside. Over every project, as the
       # build above is: this job's gate selects no projects, so there is no impacted set.
@@ -314,6 +410,50 @@ jobs:
           fi
 
           node ./common/scripts/install-run-rush.js test --verbose
+
+      - name: Checks
+        if: inputs.checks != ''
+        env:
+          CHECKS: ${{ inputs.checks }}
+        run: |
+          # Not -e (GitHub's default for `run`): a failed check is counted, and the next one runs.
+          set +e -uo pipefail
+          ran=0
+          failed=0
+          rows=""
+          while IFS= read -r line || [ -n "$line" ]; do
+            command="${line#"${line%%[![:space:]]*}"}"
+            [ -n "$command" ] && [ "${command:0:1}" != "#" ] || continue
+            ran=$((ran + 1))
+            echo "::group::$command"
+            start=$SECONDS
+            # stdin from /dev/null: a check must not read the rest of this list.
+            bash -eo pipefail -c "$command" < /dev/null
+            rc=$?
+            took=$((SECONDS - start))
+            echo "::endgroup::"
+            cell="${command//|/\\|}"
+            if [ "$rc" -eq 0 ]; then
+              echo "✓ $command (${took}s)"
+              rows+="| ✅ | \`$cell\` | ${took}s |"$'\n'
+            else
+              failed=$((failed + 1))
+              echo "::error title=Check failed::$command exited with $rc."
+              rows+="| ❌ | \`$cell\` | ${took}s (exit $rc) |"$'\n'
+            fi
+          done <<< "$CHECKS"
+          if [ "$ran" -eq 0 ]; then
+            echo "::error::the \`checks\` input names no command."
+            exit 1
+          fi
+          {
+            echo "### Checks"
+            echo
+            echo "| | Command | Time |"
+            echo "|---|---|---|"
+            printf '%s\n' "$rows"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$failed" -eq 0 ]
 
       - name: Check bundle size
         if: inputs.bundle-size-check

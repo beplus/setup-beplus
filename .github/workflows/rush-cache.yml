@@ -55,6 +55,14 @@ on:
         required: false
         type: string
         default: ""
+      runner:
+        description: >-
+          The runner label the cache is made on; its key names that machine's architecture. Empty (the default): the repository or
+          organization variable BE_RUNNER, then ubuntu-latest. `ubuntu-24.04-arm` is GitHub's
+          2-core arm64 machine; a larger runner is named by its own label.
+        required: false
+        type: string
+        default: ""
       github-environment:
         description: "The environment that holds BE_NPM_TOKEN, where it is an environment secret."
         required: false
@@ -71,7 +79,7 @@ permissions:
 jobs:
   save:
     name: save ${{ inputs.project || 'rush' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || vars.BE_RUNNER || 'ubuntu-latest' }}
     environment: ${{ inputs.github-environment }}
     timeout-minutes: 20
     steps:

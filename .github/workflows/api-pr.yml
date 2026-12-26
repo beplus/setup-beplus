@@ -144,7 +144,7 @@ jobs:
   # validated here before a later step uses it as a path or a name.
   plan:
     name: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       package: ${{ steps.api.outputs.package }}
       project: ${{ steps.api.outputs.project }}

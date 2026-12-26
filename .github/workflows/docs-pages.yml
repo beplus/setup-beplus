@@ -177,7 +177,7 @@ jobs:
   gate:
     name: PR gate
     if: inputs.pr-gate && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       run: ${{ steps.gate.outputs.run }}
     steps:
@@ -368,7 +368,7 @@ jobs:
     # success() counts a skipped job anywhere up the chain as not succeeded — so without
     # `!cancelled()` here nothing would ever publish.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true' && needs.build.outputs.packed == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     # The upload role trusts this job only in the environment named for the bucket's account.
     environment: ${{ inputs.docs-bucket-environment }}
     # The bucket is where the site is published, so an upload that fails fails the run. One refused
@@ -519,7 +519,7 @@ jobs:
     needs: build
     # Status spelled out, as for `bucket`.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.publish == 'true' && inputs.package }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     environment: ${{ inputs.package-environment }}
     # A package that cannot be published is reported here, never a failed run: the bucket is the site.
     continue-on-error: true

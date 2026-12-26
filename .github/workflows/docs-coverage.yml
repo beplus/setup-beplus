@@ -78,7 +78,7 @@ jobs:
   gate:
     name: PR gate
     if: inputs.pr-gate && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       run: ${{ steps.gate.outputs.run }}
     steps:

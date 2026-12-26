@@ -123,7 +123,7 @@ jobs:
   # holds it — validated here, because it comes from the repository's tree.
   plan:
     name: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       package: ${{ steps.database.outputs.package }}
       project: ${{ steps.database.outputs.project }}
