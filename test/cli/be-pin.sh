@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The `cli` action's "Install @beplus/be" step (bepluscloud security CI-10), run as the action runs it:
 # `be` comes from the pinned commit of beplus/be and is installed only when its sha256 is the pinned
-# one. Needs bash, curl, yq and network access to raw.githubusercontent.com.
+# one, and a GitHub that answers 503 for a while is asked again. Needs bash, curl, node, yq and
+# network access to raw.githubusercontent.com.
 #
 #   test/cli/be-pin.sh
 set -uo pipefail
@@ -9,7 +10,8 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 action="$here/../../cli/action.yml"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+server=""
+trap '[ -z "$server" ] || kill "$server" 2> /dev/null; rm -rf "$work"' EXIT
 
 step='.runs.steps[] | select(.name == "Install @beplus/be")'
 yq "$step | .run" "$action" > "$work/install.sh"
@@ -48,6 +50,43 @@ elif grep -q '::error title=beplus/be::' "$work/bad.log"; then
   ok "a wrong checksum fails and installs nothing"
 else
   bad "a wrong checksum failed without the annotation:"; sed 's/^/      /' "$work/bad.log"
+fi
+
+# GitHub answering 503 for a while is waited out. The step's own curl, sent to a server here that
+# answers 503 four times (15 s; curl's three retries gave up after 7) and then serves the pinned be.
+mkdir -p "$work/shim"
+cat > "$work/server.mjs" <<'NODE'
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+const [be, log, portFile] = process.argv.slice(2);
+let asked = 0;
+const server = createServer((_, res) => {
+  asked += 1;
+  const code = asked <= 4 ? 503 : 200;
+  appendFileSync(log, `${code}\n`);
+  res.writeHead(code).end(code === 200 ? readFileSync(be) : "Service Unavailable");
+});
+server.listen(0, "127.0.0.1", () => writeFileSync(portFile, String(server.address().port)));
+NODE
+if [ -x "$work/good/bin/be" ]; then
+  node "$work/server.mjs" "$work/good/bin/be" "$work/asked" "$work/port" &
+  server=$!
+  for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.1; done
+  cat > "$work/shim/curl" <<SHIM
+#!/usr/bin/env bash
+args=()
+for a in "\$@"; do args+=("\${a/#https:\/\/raw.githubusercontent.com/http://127.0.0.1:$(cat "$work/port")}"); done
+exec "$(command -v curl)" "\${args[@]}"
+SHIM
+  chmod +x "$work/shim/curl"
+  if PATH="$work/shim:$PATH" BE_PREFIX="$work/flaky" BE_COMMIT="$commit" BE_SHA256="$sha256" bash "$work/install.sh" > "$work/flaky.log" 2>&1 \
+    && [ -x "$work/flaky/bin/be" ] && [ "$(tr '\n' ' ' < "$work/asked")" = "503 503 503 503 200 " ]; then
+    ok "four 503s in a row are waited out"
+  else
+    bad "four 503s in a row failed the step (answered: $(tr '\n' ' ' < "$work/asked")):"; sed 's/^/      /' "$work/flaky.log"
+  fi
+else
+  bad "no pinned be to serve, so the 503s were not tried"
 fi
 
 exit "$failed"

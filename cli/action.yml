@@ -58,6 +58,10 @@ runs:
     # bin/be into $BE_PREFIX/bin, which is what this does. `be` then checks the CLI's tarball
     # against the release's SHA256SUMS. To move to a newer `be`, set both values from its release
     # commit: `git -C <beplus/be> show <commit>:bin/be | shasum -a 256`.
+    #
+    # GitHub answers 503 for a minute or so now and then, and every job starts here, so one bad
+    # minute failed whole runs (four on 25 and 26 December 2026, when curl gave up after 7 s).
+    # Seven retries wait 1, 2, 4 … 64 s: a little over two minutes in all.
     - name: Install @beplus/be
       shell: bash
       env:
@@ -69,7 +73,7 @@ runs:
         BE_PREFIX="${BE_PREFIX:-$HOME/.beplus}"
         mkdir -p "$BE_PREFIX/bin"
         be="$(mktemp)"
-        curl -fsSL --retry 3 "https://raw.githubusercontent.com/beplus/be/${BE_COMMIT}/bin/be" -o "$be"
+        curl -fsSL --connect-timeout 10 --max-time 30 --retry 7 --retry-all-errors "https://raw.githubusercontent.com/beplus/be/${BE_COMMIT}/bin/be" -o "$be"
         if command -v sha256sum > /dev/null; then got="$(sha256sum "$be" | cut -d' ' -f1)"; else got="$(shasum -a 256 "$be" | cut -d' ' -f1)"; fi
         if [ "$got" != "$BE_SHA256" ]; then
           echo "::error title=beplus/be::bin/be at ${BE_COMMIT} has sha256 ${got}, not the pinned ${BE_SHA256}; nothing was installed."
@@ -165,6 +169,9 @@ runs:
       working-directory: ${{ inputs.BE_WORKING_DIRECTORY || github.workspace }}
       env:
         VERSION: ${{ steps.choose.outputs.version }}
+        # be tries a download again itself, waiting 5, 10, 20, 40 and 80 s: as patient as the step
+        # that installs it.
+        BE_DOWNLOAD_ATTEMPTS: "6"
       run: |
         set -euo pipefail
         be "$VERSION"
