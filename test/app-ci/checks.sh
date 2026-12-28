@@ -67,9 +67,11 @@ step=$!
 sleep 1; kill -TERM "$step"; wait "$step"; rc=$?
 if [ "$rc" -ne 0 ] && said "half way" && said "was still running after"; then ok "a run that is stopped prints what the unfinished checks said"; else bad "a stopped run (exit $rc) loses the unfinished checks' logs"; fi
 
+stopped_memory="$(grep -cE '^::warning::The checks were stopped after [0-9]+s\. At most [0-9.]+ of [0-9.]+ GB' "$work/out")"
+
 # uix-check is the first check, and fails where the project has none.
 if UIX=true run 2 true; then bad "a missing uix-check passes"; elif said "has no node_modules/.bin/uix-check" && [ "$(table | head -1 | grep -c uix-check)" -eq 1 ]; then ok "a missing uix-check fails, first in the list"; else bad "a missing uix-check is not reported"; fi
 
-if [ -r /proc/meminfo ]; then run 2 "sleep 1" && grep -qE "At most [0-9.]+ of [0-9.]+ GB of memory was in use" "$work/summary" && ok "the summary says how much memory was in use" || bad "the summary does not say how much memory was in use"; fi
+if [ -r /proc/meminfo ]; then run 2 "sleep 1" && grep -qE "At most [0-9.]+ of [0-9.]+ GB of memory was in use" "$work/summary" && [ "$stopped_memory" = 1 ] && ok "the summary, and a stopped run, say how much memory was in use" || bad "the summary, or a stopped run, does not say how much memory was in use"; fi
 
 exit "$failed"

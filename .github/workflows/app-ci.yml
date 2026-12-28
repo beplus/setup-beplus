@@ -565,21 +565,28 @@ jobs:
               echo
               echo "::endgroup::"
             }
-            # A run that is cancelled or out of time still says what each unfinished check had printed.
+            # The most memory in use so far, where the machine says it (Linux).
+            memory() {
+              [ -s "$logs/free" ] || return 0
+              awk -v free="$(sort -n "$logs/free" | head -1)" '/^MemTotal:/ { printf "At most %.1f of %.1f GB of memory was in use.", ($2 - free) / 1048576, $2 / 1048576 }' /proc/meminfo
+            }
+            # A run that is cancelled, out of time, or ended with its machine (often: out of memory) still says how
+            # much memory was in use and what each unfinished check had printed.
             stopped() {
+              echo "::warning::The checks were stopped after $((SECONDS - all))s. $(memory)"
               for pid in "${!running[@]}"; do
                 echo "::warning::${commands[${running[$pid]}]} was still running after $((SECONDS - began[$pid]))s."
                 show "${running[$pid]}"
               done
               exit 1
             }
+            all=$SECONDS
             trap stopped INT TERM
             # The least memory the machine had left, every two seconds: how near the checks come to its end.
             if [ -r /proc/meminfo ]; then
               while :; do awk '/^MemAvailable:/ { print $2 }' /proc/meminfo; sleep 2; done > "$logs/free" &
               sampler=$!
             fi
-            all=$SECONDS
             next=0
             while [ "$next" -lt "$ran" ] || [ "${#running[@]}" -gt 0 ]; do
               while [ "$next" -lt "$ran" ] && [ "${#running[@]}" -lt "$PARALLEL" ]; do
@@ -601,7 +608,7 @@ jobs:
             note="$PARALLEL at a time, on $(getconf _NPROCESSORS_ONLN) cores: $((SECONDS - all))s in all."
             if [ -n "${sampler:-}" ]; then
               kill "$sampler"
-              note+="$(awk -v free="$(sort -n "$logs/free" | head -1)" '/^MemTotal:/ { printf " At most %.1f of %.1f GB of memory was in use.", ($2 - free) / 1048576, $2 / 1048576 }' /proc/meminfo)"
+              note+=" $(memory)"
             fi
             echo "$note"
           fi
