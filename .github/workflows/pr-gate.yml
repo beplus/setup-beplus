@@ -8,7 +8,7 @@ name: PR gate
 #   jobs:
 #     gate:
 #       if: ${{ !github.event.pull_request.draft }}
-#       uses: beplus/setup-beplus/.github/workflows/pr-gate.yml@v2
+#       uses: beplus/setup-beplus/.github/workflows/pr-gate.yml@claude/one-gate-trial
 #       with:
 #         checks: |
 #           {
@@ -18,7 +18,7 @@ name: PR gate
 #     service:
 #       needs: gate
 #       if: ${{ fromJSON(needs.gate.outputs.checks || '{}').service.run == 'true' }}
-#       uses: beplus/setup-beplus/.github/workflows/app-ci.yml@v2
+#       uses: beplus/setup-beplus/.github/workflows/app-ci.yml@claude/one-gate-trial
 #       with:
 #         project: "@bepluscloud/service"
 #         gate: ${{ toJSON(fromJSON(needs.gate.outputs.checks).service) }}
@@ -63,7 +63,7 @@ jobs:
       top: ${{ steps.gate.outputs.top }}
     steps:
       - id: gate
-        uses: beplus/setup-beplus/pr-gate@v2
+        uses: beplus/setup-beplus/pr-gate@claude/one-gate-trial
         with:
           stack: top-only
           checks: ${{ inputs.checks }}

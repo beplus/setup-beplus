@@ -10,7 +10,7 @@
 # one it replaces; what changed is the header and the four places a repository
 # name or a package list used to be written out.
 #
-#   uses: beplus/setup-beplus/.github/workflows/library-ci.yml@v2
+#   uses: beplus/setup-beplus/.github/workflows/library-ci.yml@claude/one-gate-trial
 #   with:
 #     packages: |
 #       packages/core/docs
@@ -167,7 +167,7 @@ jobs:
       refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
     steps:
       - id: gate
-        uses: beplus/setup-beplus/pr-gate@v2
+        uses: beplus/setup-beplus/pr-gate@claude/one-gate-trial
         continue-on-error: true
         with:
           stack: top-only
@@ -286,7 +286,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-rush-
 
-      - uses: beplus/setup-beplus/cli@v2
+      - uses: beplus/setup-beplus/cli@claude/one-gate-trial
         env:
           BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
           BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}
@@ -349,7 +349,7 @@ jobs:
       # each change file to the rule: a contract change names its contract and its upgrade note.
       - name: The change files keep the rule
         if: inputs.none-check && github.event_name == 'pull_request'
-        uses: beplus/setup-beplus/change-files@v2
+        uses: beplus/setup-beplus/change-files@claude/one-gate-trial
         with:
           base: origin/${{ needs.gate.outputs.root || github.base_ref }}
           title: ${{ github.event.pull_request.title }}
@@ -358,12 +358,12 @@ jobs:
       - name: The release the change files make
         id: version
         if: github.event_name == 'pull_request'
-        uses: beplus/setup-beplus/version@v2
+        uses: beplus/setup-beplus/version@claude/one-gate-trial
 
       - name: Preview its notes
         id: preview
         if: steps.version.outputs.releases == 'true'
-        uses: beplus/setup-beplus/change@v2
+        uses: beplus/setup-beplus/change@claude/one-gate-trial
         with:
           command: preview
           from: ${{ steps.version.outputs.from }}
@@ -491,7 +491,7 @@ jobs:
       # The target shape: make the release here, as Publish will, then put the tree back.
       - name: Dry run of the release
         if: steps.version.outputs.releases == 'true'
-        uses: beplus/setup-beplus/version@v2
+        uses: beplus/setup-beplus/version@claude/one-gate-trial
         with:
           mode: apply
 

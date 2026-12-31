@@ -9,7 +9,7 @@
 #
 #   jobs:
 #     console:
-#       uses: beplus/setup-beplus/.github/workflows/app-ci.yml@v2
+#       uses: beplus/setup-beplus/.github/workflows/app-ci.yml@claude/one-gate-trial
 #       with:
 #         project: "@bepluscloud/console"
 #         github-environment: dev   # only where BE_NPM_TOKEN is an environment secret
@@ -350,7 +350,7 @@ jobs:
       - name: PR gate
         id: gate
         if: inputs.pr-gate && inputs.gate == ''
-        uses: beplus/setup-beplus/pr-gate@v2
+        uses: beplus/setup-beplus/pr-gate@claude/one-gate-trial
         continue-on-error: true
         with:
           stack: top-only
@@ -434,7 +434,7 @@ jobs:
       # (beplus.estate.json → cli.version); `vars.BE_CLI_VERSION` still wins
       # when it is set.
       - name: Authenticate the @beplus scope
-        uses: beplus/setup-beplus/cli@v2
+        uses: beplus/setup-beplus/cli@claude/one-gate-trial
         env:
           BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
           BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}

@@ -54,7 +54,7 @@
 #     cancel-in-progress: true
 #   jobs:
 #     checks:
-#       uses: beplus/setup-beplus/.github/workflows/db-migrations-pr.yml@v2
+#       uses: beplus/setup-beplus/.github/workflows/db-migrations-pr.yml@claude/one-gate-trial
 #       with:
 #         github-environment: dev   # only where BE_NPM_TOKEN is an environment secret
 #       secrets: inherit
@@ -204,7 +204,7 @@ jobs:
       - name: PR gate
         id: gate
         if: inputs.pr-gate && inputs.gate == ''
-        uses: beplus/setup-beplus/pr-gate@v2
+        uses: beplus/setup-beplus/pr-gate@claude/one-gate-trial
         with:
           stack: top-only
           node-version: ${{ vars.BE_NODE_VERSION || '22.14' }}
@@ -287,7 +287,7 @@ jobs:
       # (beplus.estate.json → cli.version) — a v2 CLI, which `beplus db check`
       # needs; `vars.BE_CLI_VERSION` still wins when it is set.
       - name: Authenticate the @beplus scope
-        uses: beplus/setup-beplus/cli@v2
+        uses: beplus/setup-beplus/cli@claude/one-gate-trial
         env:
           BE_NPM_TARGET: ${{ vars.BE_NPM_TARGET }}
           BE_NPM_TOKEN: ${{ secrets.BE_NPM_TOKEN }}
