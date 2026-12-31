@@ -48,6 +48,17 @@ for file in "${!checks[@]}"; do
 done
 is "infra-diff.yml: a failed plan still makes one leg" "$(yq '.jobs.diff.strategy.matrix' infra-diff.yml | grep -oE "'\{.*\}'" | tr -d "'" | jq -r '.include | length')" 1
 
+echo "the answer of a caller's one gate (pr-gate.yml): no gate of its own starts beside it"
+for file in app-ci.yml api-pr.yml db-migrations-pr.yml library-ci.yml docs-pages.yml; do
+  is "$file: takes it, and none is none" "$(yq '.on.workflow_call.inputs.gate | [.type, .default] | join("|")' "$file")" "string|"
+  is "$file: each step or job of its own gate needs it empty" "$(yq -o=json '.jobs' "$file" | jq -r '[.. | objects | .if? // empty | strings | select(test("inputs\\.pr-gate")) | test("inputs\\.gate == \u0027\u0027")] | (length > 0 and all)')" true
+done
+for file in app-ci.yml api-pr.yml db-migrations-pr.yml; do
+  is "$file: its run is the answer's" "$(yq '.jobs.plan.outputs.run' "$file")" "\${{ fromJSON(inputs.gate || '{}').run || steps.gate.outputs.run || 'true' }}"
+  is "$file: its root too" "$(yq '.jobs.plan.outputs.root' "$file")" "\${{ fromJSON(inputs.gate || '{}').root || steps.gate.outputs.root }}"
+done
+is "app-ci.yml: a stack's top is scanned for secrets whatever the answer" "$(yq '.jobs.plan.outputs.top' app-ci.yml)" "\${{ fromJSON(inputs.gate || '{}').top || steps.gate.outputs.top }}"
+
 echo "db-drift-env.yml: the connection strings"
 is "none for the whole job" "$(yq '.jobs.drift.env | keys | map(select(test("POSTGRES"))) | length' db-drift-env.yml)" 0
 for name in "Rush install" "Rush build"; do

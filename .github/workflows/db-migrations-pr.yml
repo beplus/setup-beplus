@@ -88,6 +88,14 @@ on:
         required: false
         type: string
         default: ""
+      gate:
+        description: >-
+          The answer of the caller's one gate (pr-gate.yml) for this check, as JSON:
+          `toJSON(fromJSON(needs.gate.outputs.checks).NAME)`. With it, no gate of this
+          workflow's own starts, whatever `pr-gate` says.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md): a draft checks nothing, and only the top PR
@@ -131,9 +139,9 @@ jobs:
       package: ${{ steps.database.outputs.package }}
       project: ${{ steps.database.outputs.project }}
       database: ${{ steps.database.outputs.database }}
-      run: ${{ steps.gate.outputs.run || 'true' }}
+      run: ${{ fromJSON(inputs.gate || '{}').run || steps.gate.outputs.run || 'true' }}
       # With the PR gate: the branch the stack leaves from, which the database rules lint against.
-      root: ${{ steps.gate.outputs.root }}
+      root: ${{ fromJSON(inputs.gate || '{}').root || steps.gate.outputs.root }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -195,7 +203,7 @@ jobs:
       # Last in `plan`: it checks out the PR's head with its history.
       - name: PR gate
         id: gate
-        if: inputs.pr-gate
+        if: inputs.pr-gate && inputs.gate == ''
         uses: beplus/setup-beplus/pr-gate@v2
         with:
           stack: top-only

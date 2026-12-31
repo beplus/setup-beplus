@@ -176,6 +176,46 @@ every caller that does not grant it. So none of these names
 `pull-requests: read`. Where a workflow had a workflow-wide `permissions`, that
 block moved to the jobs, and the gate's job takes the caller's token as it is.
 
+## One gate for many checks
+
+GitHub bills every job at least a minute. A repository with six workflows on a pull request starts six gates, and pays
+six minutes also when all six answer "nothing to run": in bepluscloud/ai about 410 gate minutes a day (2026-12-28 to
+12-31). `pr-gate.yml` is one job that answers for all of them, and a check that does not run never starts.
+
+One workflow of the repository has the `pull_request` trigger. It asks the gate, and calls the checks:
+
+```yaml
+jobs:
+  gate:
+    if: ${{ !github.event.pull_request.draft }}
+    uses: beplus/setup-beplus/.github/workflows/pr-gate.yml@v2
+    with:
+      checks: |
+        {
+          "service": { "projects": "@bepluscloud/service" },
+          "api": { "paths": "packages/data/api/*" },
+          "library": {}
+        }
+  service:
+    needs: gate
+    if: ${{ fromJSON(needs.gate.outputs.checks || '{}').service.run == 'true' }}
+    uses: beplus/setup-beplus/.github/workflows/app-ci.yml@v2
+    with:
+      project: "@bepluscloud/service"
+      gate: ${{ toJSON(fromJSON(needs.gate.outputs.checks).service) }}
+```
+
+- **`checks`** takes each check's `projects` and `paths`, as the action does. A check with neither (`{}`) runs on every
+  stack's top.
+- **`gate`** hands a workflow its answer: whether it runs, the stack's root and whether the PR is the top. `app-ci.yml`,
+  `api-pr.yml`, `db-migrations-pr.yml`, `library-ci.yml` and `docs-pages.yml` take it, and start no gate of their own then.
+  Without it they work as before.
+- **The secret scan** of `app-ci.yml` runs on every stack's top, also when the project's checks have nothing to do. Start
+  that check with `.run == 'true' || ….top == 'true'`.
+- **A gate that fails is red, and no check starts.** A ruleset that requires checks by name must require the gate too:
+  the others report "skipped", which it accepts.
+- **One minute a push stays.** GitHub's event does not say what is above a PR in its stack, so one job has to ask.
+
 ## Your own workflow
 
 ```yaml

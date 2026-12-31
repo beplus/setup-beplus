@@ -154,6 +154,14 @@ on:
         required: false
         type: string
         default: ""
+      gate:
+        description: >-
+          The answer of the caller's one gate (pr-gate.yml) for this check, as JSON:
+          `toJSON(fromJSON(needs.gate.outputs.checks).NAME)`. With it, no gate of this
+          workflow's own starts, whatever `pr-gate` says.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md): a draft runs nothing, only the top PR of a
@@ -217,14 +225,14 @@ jobs:
     outputs:
       directory: ${{ steps.project.outputs.directory }}
       database: ${{ steps.project.outputs.database }}
-      run: ${{ steps.gate.outputs.run || 'true' }}
+      run: ${{ fromJSON(inputs.gate || '{}').run || steps.gate.outputs.run || 'true' }}
       # The gate refused the PR (PG-D8: it pins an open effort's prerelease), or failed: `checks`
       # runs and fails, so a required check never reads "skipped" for it.
       refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
       # The branch the stack leaves from (`secrets` scans from where it left it).
-      root: ${{ steps.gate.outputs.root }}
+      root: ${{ fromJSON(inputs.gate || '{}').root || steps.gate.outputs.root }}
       # A ready PR nothing above covers: `secrets` scans it whatever `project` or `gate-paths` say.
-      top: ${{ steps.gate.outputs.top }}
+      top: ${{ fromJSON(inputs.gate || '{}').top || steps.gate.outputs.top }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -321,7 +329,7 @@ jobs:
       # project holds: with it on, a change to either runs the checks as well.
       - name: What the PR gate weighs
         id: weigh
-        if: inputs.pr-gate
+        if: inputs.pr-gate && inputs.gate == ''
         env:
           GATE_PATHS: ${{ inputs.gate-paths }}
           UIX_CHECK: ${{ inputs.uix-check }}
@@ -341,7 +349,7 @@ jobs:
 
       - name: PR gate
         id: gate
-        if: inputs.pr-gate
+        if: inputs.pr-gate && inputs.gate == ''
         uses: beplus/setup-beplus/pr-gate@v2
         continue-on-error: true
         with:

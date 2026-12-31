@@ -126,6 +126,14 @@ on:
         required: false
         type: string
         default: ""
+      gate:
+        description: >-
+          The answer of the caller's one gate (pr-gate.yml) for this check, as JSON:
+          `toJSON(fromJSON(needs.gate.outputs.checks).NAME)`. With it, no gate of this
+          workflow's own starts, whatever `pr-gate` says.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md): a draft runs nothing, and only the top PR
@@ -149,7 +157,7 @@ env:
 jobs:
   gate:
     name: PR gate
-    if: inputs.pr-gate
+    if: inputs.pr-gate && inputs.gate == ''
     runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       run: ${{ steps.gate.outputs.run }}
@@ -169,7 +177,7 @@ jobs:
     name: Validate Changes
     needs: gate
     # Without the gate (skipped), always; with it, its answer.
-    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true' || needs.gate.outputs.refused == 'true') }}
+    if: ${{ !cancelled() && fromJSON(inputs.gate || '{}').run != 'false' && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true' || needs.gate.outputs.refused == 'true') }}
     runs-on: ${{ inputs.runner || vars.BE_RUNNER || 'ubuntu-latest' }}
 
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -183,7 +191,7 @@ jobs:
 
     # The environment of the branch the stack leaves from: a stack's top PR is based on
     # the PR below it, whose branch is no environment.
-    environment: ${{ needs.gate.outputs.root || github.base_ref }}
+    environment: ${{ fromJSON(inputs.gate || '{}').root || needs.gate.outputs.root || github.base_ref }}
 
     env:
       BE_ENVIRONMENT: ${{ vars.BE_ENVIRONMENT }}

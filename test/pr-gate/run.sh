@@ -284,6 +284,50 @@ done
 GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null DECIDED=true RUN=false REASON=draft bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1
 expect "an answer the stack step gave stands" run false "$out"
 
+# One gate for many checks (`checks`): each has its own answer. A fake Rush says what the stack impacts, and counts how often
+# it is asked.
+git -C "$repo" checkout -q -B many dev
+mkdir -p "$repo/packages/data/api" "$repo/common/scripts"
+echo a > "$repo/packages/data/api/model.smithy"
+git -C "$repo" add -A && git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m api
+head_sha="$(git -C "$repo" rev-parse HEAD)"
+echo '{}' > "$repo/rush.json"
+cat > "$repo/common/scripts/install-run-rush.js" << 'EOF'
+require("fs").appendFileSync(process.env.ASKED, "asked\n");
+if (process.env.FAIL_RUSH) process.exit(1);
+console.log("Rush 5\n" + JSON.stringify({ projects: [{ name: "@x/api" }, { name: "@x/service" }] }, null, 2));
+EOF
+many='{"service":{"projects":"@x/service @x/other"},"desktop":{"projects":"@x/desktop"},"api":{"paths":"packages/data/api/*\nother/*"},"db":{"paths":"packages/data/database/*"},"every-top":{}}'
+checks() { # <case> <checks> <want: name=run …> [<projects>]
+  local got status=0
+  : > "$out"; : > "$work/asked"
+  (cd "$repo" && ASKED="$work/asked" GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY="$work/summary" DECIDED="${DECIDED-false}" RUN="${RUN-}" REASON=why FETCHED="${FETCHED-true}" \
+    ROOT=dev TOP="${TOP-true}" NUMBER=9 HEAD_SHA="$head_sha" PROJECTS="${4:-}" PATHS="" CHECKS="$2" ALWAYS="$always" bash -eo pipefail "$work/decide.sh" > /dev/null 2>&1) || status=$?
+  got="$(sed -n 's/^checks=//p' "$out" | jq -r 'to_entries | map("\(.key)=\(.value.run)") | join(" ")' 2>/dev/null)"
+  [[ "$status" == 0 ]] || got=refused
+  if [[ "$got" == "$3" ]]; then echo "✓ $1 ($got)"; else echo "✗ $1: \"$got\", want \"$3\""; failures=$((failures + 1)); fi
+}
+: > "$work/summary"
+checks "each check has its own answer" "$many" "service=true desktop=false api=true db=false every-top=true"
+expect "…and the whole runs" run true "$out"
+[[ "$(wc -l < "$work/asked")" -eq 1 ]] && echo "✓ …and Rush is asked once" || { echo "✗ …Rush was asked $(wc -l < "$work/asked") times"; failures=$((failures + 1)); }
+[[ "$(sed -n 's/^checks=//p' "$out" | jq -c .service)" == '{"run":"true","root":"dev","top":"true"}' ]] && echo "✓ …with the root and the top" || { echo "✗ …without the root and the top"; failures=$((failures + 1)); }
+grep -q '^- \*\*desktop\*\* skips: ' "$work/summary" && echo "✓ …and the summary says why, check by check" || { echo "✗ …the summary has no line for a check"; failures=$((failures + 1)); }
+checks "none runs when the stack changes nothing they read" '{"desktop":{"projects":"@x/desktop"},"db":{"paths":"db/*"}}' "desktop=false db=false"
+expect "…and the whole does not" run false "$out"
+checks "paths alone never ask Rush" '{"db":{"paths":"db/*"}}' "db=false"
+[[ ! -s "$work/asked" ]] && echo "✓ …it was not asked" || { echo "✗ …it was asked"; failures=$((failures + 1)); }
+FAIL_RUSH=1 checks "a Rush that cannot answer runs the checks that need it, and no other" "$many" "service=true desktop=true api=true db=false every-top=true"
+FETCHED="" checks "a root that could not be fetched runs them all" "$many" "service=true desktop=true api=true db=true every-top=true"
+DECIDED=true RUN=false TOP=false checks "a draft, or a PR the top covers, runs none" "$many" "service=false desktop=false api=false db=false every-top=false"
+DECIDED=true RUN=true TOP=false checks "an event that is no pull request runs them all" "$many" "service=true desktop=true api=true db=true every-top=true"
+checks "a list is refused" '["service"]' refused
+checks "no checks at all are refused" '{}' refused
+checks "an unknown key is refused" '{"db":{"path":"db/*"}}' refused
+checks "a name that is no plain word is refused" '{"a b":{}}' refused
+checks "projects beside checks are refused" "$many" refused "@x/service"
+git -C "$repo" clean -qfd; git -C "$repo" checkout -q .
+
 # The prerelease-pin check (AR-D14) has its own cases.
 echo
 "$here/pins.sh" || failures=$((failures + 1))

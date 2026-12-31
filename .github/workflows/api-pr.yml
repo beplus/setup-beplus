@@ -110,6 +110,14 @@ on:
         required: false
         type: number
         default: 20
+      gate:
+        description: >-
+          The answer of the caller's one gate (pr-gate.yml) for this check, as JSON:
+          `toJSON(fromJSON(needs.gate.outputs.checks).NAME)`. With it, no gate of this
+          workflow's own starts, whatever `pr-gate` says.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md): a draft checks nothing, only the top PR
@@ -148,13 +156,13 @@ jobs:
     outputs:
       package: ${{ steps.api.outputs.package }}
       project: ${{ steps.api.outputs.project }}
-      run: ${{ steps.gate.outputs.run || 'true' }}
+      run: ${{ fromJSON(inputs.gate || '{}').run || steps.gate.outputs.run || 'true' }}
       # The gate refused the PR (PG-D8: it pins an open effort's prerelease), or failed:
       # `checks` runs and fails, so a required check never reads "skipped" for it.
       refused: ${{ steps.gate.outcome == 'failure' && 'true' || '' }}
       # With the PR gate: the branch the stack leaves from, the base a change is
       # compared with.
-      root: ${{ steps.gate.outputs.root }}
+      root: ${{ fromJSON(inputs.gate || '{}').root || steps.gate.outputs.root }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -213,7 +221,7 @@ jobs:
       # Last in `plan`: it checks out the PR's head with its history.
       - name: PR gate
         id: gate
-        if: inputs.pr-gate
+        if: inputs.pr-gate && inputs.gate == ''
         uses: beplus/setup-beplus/pr-gate@v2
         continue-on-error: true
         with:

@@ -144,6 +144,14 @@ on:
         required: false
         type: string
         default: "1.0.0-next.31"
+      gate:
+        description: >-
+          The answer of the caller's one gate (pr-gate.yml) for this check, as JSON:
+          `toJSON(fromJSON(needs.gate.outputs.checks).NAME)`. With it, no gate of this
+          workflow's own starts, whatever `pr-gate` says.
+        required: false
+        type: string
+        default: ""
       pr-gate:
         description: >-
           The PR gate (pr-gate/, PR-GATE.md) for a pull request's build: a draft builds
@@ -176,7 +184,7 @@ concurrency:
 jobs:
   gate:
     name: PR gate
-    if: inputs.pr-gate && github.event_name == 'pull_request'
+    if: inputs.pr-gate && inputs.gate == '' && github.event_name == 'pull_request'
     runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
     outputs:
       run: ${{ steps.gate.outputs.run }}
@@ -192,7 +200,7 @@ jobs:
     name: Build the docs site
     needs: gate
     # Without the gate (off, or not a pull request), always; with it, its answer.
-    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && fromJSON(inputs.gate || '{}').run != 'false' && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     permissions:

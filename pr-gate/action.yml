@@ -59,10 +59,18 @@ inputs:
       matches one. With `projects` too, either one is enough. Empty: no path test.
     required: false
     default: ""
+  checks:
+    description: >-
+      Several checks decided at once, for a workflow that has one gate and many checks. A JSON
+      object: each key names a check, and its value may have `projects` and `paths`, as the two
+      inputs above (neither: it runs whenever the PR is the stack's top). The answers are the
+      `checks` output. Instead of `projects` and `paths`, never beside them.
+    required: false
+    default: ""
   always:
     description: >-
       Globs that run the checks whatever else changed: what every project's build reads.
-      Only consulted when `projects` or `paths` is set.
+      Only consulted when `projects`, `paths` or `checks` is set.
     required: false
     default: |
       .github/workflows/*
@@ -113,6 +121,11 @@ outputs:
   reason:
     description: "Why, in a sentence."
     value: ${{ steps.decide.outputs.reason }}
+  checks:
+    description: >-
+      With `checks`: a JSON object with each check's name and its answer, `{"run", "root", "top"}`,
+      all strings. `run` is `"true"` or `"false"`; `root` and `top` are the outputs below.
+    value: ${{ steps.decide.outputs.checks }}
   top:
     description: >-
       `true` for a ready pull request that nothing above it covers, whether or not `projects` or
@@ -290,7 +303,7 @@ runs:
 
     # What the stack changes, from where it left its root, by git and Rush.
     - name: Fetch the stack's history
-      if: steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.paths != '')
+      if: steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.paths != '' || inputs.checks != '')
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.event.pull_request.head.sha }}
@@ -300,7 +313,7 @@ runs:
 
     - name: Node for Rush
       if: >-
-        steps.stack.outputs.decided == 'false' && (inputs.projects != ''
+        steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.checks != ''
         || (inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base))
       uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
@@ -309,7 +322,7 @@ runs:
     # The pins alone, when nothing above fetched the tree: the package.json files of the top's head.
     - name: Fetch the pins
       if: >-
-        steps.stack.outputs.decided == 'false' && inputs.projects == '' && inputs.paths == ''
+        steps.stack.outputs.decided == 'false' && inputs.projects == '' && inputs.paths == '' && inputs.checks == ''
         && inputs.prerelease-pins == 'true' && steps.stack.outputs.root == inputs.pins-base
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -387,7 +400,7 @@ runs:
     # of the fork is the head's own, which the checkout brought.
     - name: Fetch the stack's root
       id: fetch
-      if: steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.paths != '')
+      if: steps.stack.outputs.decided == 'false' && (inputs.projects != '' || inputs.paths != '' || inputs.checks != '')
       shell: bash
       env:
         TOKEN: ${{ github.token }}
@@ -428,20 +441,46 @@ runs:
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PROJECTS: ${{ inputs.projects }}
         PATHS: ${{ inputs.paths }}
+        CHECKS: ${{ inputs.checks }}
+        TOP: ${{ steps.stack.outputs.decided == 'false' }}
         ALWAYS: ${{ inputs.always }}
       run: |
         set -uo pipefail
-        decide() {
-          # One line: a reason names a file of the PR's, and a file's name may hold a line break.
-          local reason="${2//[$'\r\n']/ }"
-          echo "run=$1" >> "$GITHUB_OUTPUT"
-          echo "reason=$reason" >> "$GITHUB_OUTPUT"
-          if [[ "$1" == true ]]; then echo "▶ $reason"; else echo "⏭ $reason"; fi
-          { echo "### PR gate: $([[ "$1" == true ]] && echo runs || echo skipped)"; echo; echo "$reason"; } >> "$GITHUB_STEP_SUMMARY"
+        # The checks to answer for: with `checks`, its names; else the one the caller is.
+        names=()
+        if [[ -n "${CHECKS:-}" ]]; then
+          if [[ -n "$PROJECTS$PATHS" ]]; then
+            echo "::error title=PR gate::\`checks\` goes instead of \`projects\` and \`paths\`, not beside them."; exit 1
+          fi
+          if ! list="$(jq -er 'if type == "object" and length > 0 and all(keys[]; test("^[a-z][a-z0-9-]*$"))
+              and all(.[]; type == "object" and (keys - ["paths", "projects"]) == [] and all(.[]; type == "string"))
+            then keys_unsorted[] else error("no") end' <<< "$CHECKS" 2>/dev/null)"; then
+            echo "::error title=PR gate::\`checks\` is not a JSON object of checks, each with \`projects\` and \`paths\` as strings or neither."; exit 1
+          fi
+          mapfile -t names <<< "$list"
+        fi
+        answers="{}" rows=""
+        # One line: a reason names a file of the PR's, and a file's name may hold a line break.
+        answer() { # <check> <run> <reason>
+          answers="$(jq -c --arg name "$1" --arg run "$2" --arg root "${ROOT:-}" --arg top "${TOP:-false}" \
+            '.[$name] = {run: $run, root: $root, top: $top}' <<< "$answers")"
+          rows+="- **$1** $([[ "$2" == true ]] && echo runs || echo skips): $3"$'\n'
+          if [[ "$2" == true ]]; then echo "▶ $1: $3"; else echo "⏭ $1: $3"; fi
+        }
+        finish() { # <run> <reason>
+          { echo "run=$1"; echo "reason=$2"; echo "checks=$answers"; } >> "$GITHUB_OUTPUT"
+          { echo "### PR gate: $([[ "$1" == true ]] && echo runs || echo skipped)"; echo; echo "${rows:-$2}"; } >> "$GITHUB_STEP_SUMMARY"
           exit 0
         }
+        # The same answer for every check.
+        decide() {
+          local reason="${2//[$'\r\n']/ }" name
+          for name in ${names[@]+"${names[@]}"}; do answer "$name" "$1" "$reason"; done
+          [[ ${#names[@]} -gt 0 ]] || if [[ "$1" == true ]]; then echo "▶ $reason"; else echo "⏭ $reason"; fi
+          finish "$1" "$reason"
+        }
         [[ "$DECIDED" == true ]] && decide "$RUN" "$REASON"
-        if [[ -z "$PROJECTS" && -z "$PATHS" ]]; then
+        if [[ -z "$PROJECTS" && -z "$PATHS" && ${#names[@]} -eq 0 ]]; then
           [[ -n "${DRAFTS:-}" ]] && decide true "Only drafts are above #$NUMBER ($DRAFTS), and a draft runs nothing: #$NUMBER runs its own checks."
           [[ -n "${BEHIND:-}" ]] && decide true "$BEHIND is above #$NUMBER but does not hold its head ${HEAD_SHA:0:8}: #$NUMBER runs its own checks."
           decide true "#$NUMBER is the top of its stack (or alone): it runs."
@@ -454,12 +493,12 @@ runs:
         # A moved file is both its paths, and naming them reads no blob. An answer git could not give
         # is never "nothing changed". -z: without it git writes a name that is not plain ASCII, or has a
         # quote in it, quoted and escaped, and no glob matches that.
-        names="$(mktemp)"
-        git diff --no-renames --name-only -z "$fork" "$HEAD_SHA" > "$names" || {
+        files="$(mktemp)"
+        git diff --no-renames --name-only -z "$fork" "$HEAD_SHA" > "$files" || {
           echo "::warning title=PR gate::git could not say what the stack changes; the checks run."
           decide true "#$NUMBER: git could not say what it changes since $ROOT, so it runs."
         }
-        mapfile -d '' -t changed < "$names"
+        mapfile -d '' -t changed < "$files"
         echo "The stack changes ${#changed[@]} file(s) since it left $ROOT at ${fork:0:8}."
 
         # Globs, one per line; `*` crosses `/` in [[ == ]].
@@ -478,30 +517,60 @@ runs:
         if hit="$(matches "$ALWAYS")"; then
           decide true "#$NUMBER changes $hit, which every check reads: it runs."
         fi
-        if [[ -n "$PATHS" ]] && hit="$(matches "$PATHS")"; then
-          decide true "#$NUMBER changes $hit: it runs."
-        fi
 
-        if [[ -n "$PROJECTS" ]]; then
+        # What the stack impacts, by Rush, asked once: `rush` is yes, or why it could not say.
+        rush="" impacted=""
+        ask_rush() {
+          [[ -z "$rush" ]] || return 0
           if [[ ! -f rush.json ]]; then
             echo "::warning title=PR gate::\`projects\` names Rush projects, but there is no rush.json; the checks run."
-            decide true "#$NUMBER: no rush.json to read the projects from, so it runs."
+            rush="no rush.json to read the projects from"; return 0
           fi
-          json="$(node common/scripts/install-run-rush.js list --impacted-by "git:$fork" --json 2>/tmp/pr-gate.err | sed -n '/^{/,$p')"
+          local json
+          # `|| true`: GitHub runs the step with -e, and a Rush that fails is an answer here (PG-D6).
+          json="$(node common/scripts/install-run-rush.js list --impacted-by "git:$fork" --json 2>/tmp/pr-gate.err | sed -n '/^{/,$p')" || true
           impacted="$(printf '%s' "$json" | node -e '
             let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
               try { process.stdout.write(JSON.parse(s).projects.map((p) => p.name).join(" ")); }
               catch { process.exit(1); }
             });')" || {
             echo "::warning title=PR gate::rush list --impacted-by failed ($(tail -c 300 /tmp/pr-gate.err)); the checks run."
-            decide true "#$NUMBER: Rush could not say what it impacts, so it runs."
+            rush="Rush could not say what it impacts"; return 0
           }
+          rush=yes
           echo "Impacted: ${impacted:-nothing}."
-          for p in $PROJECTS; do
+        }
+
+        # One check's answer, in `runs` and `why`.
+        weigh() { # <projects> <paths>
+          local hit p i
+          if [[ -z "$1" && -z "$2" ]]; then
+            runs=true why="#$NUMBER is the top of its stack (or alone): it runs."; return 0
+          fi
+          if [[ -n "$2" ]] && hit="$(matches "$2")"; then
+            runs=true why="#$NUMBER changes $hit: it runs."; return 0
+          fi
+          if [[ -z "$1" ]]; then
+            runs=false why="#$NUMBER's stack changes none of the paths this check reads: skipped."; return 0
+          fi
+          ask_rush
+          if [[ "$rush" != yes ]]; then runs=true why="#$NUMBER: $rush, so it runs."; return 0; fi
+          for p in $1; do
             for i in $impacted; do
-              [[ "$p" == "$i" ]] && decide true "#$NUMBER's stack impacts $p: it runs."
+              if [[ "$p" == "$i" ]]; then runs=true why="#$NUMBER's stack impacts $p: it runs."; return 0; fi
             done
           done
-          decide false "#$NUMBER's stack impacts none of $(echo $PROJECTS) (it impacts ${impacted:-nothing}): skipped."
+          runs=false why="#$NUMBER's stack impacts none of $(echo $1) (it impacts ${impacted:-nothing}): skipped."
+        }
+
+        if [[ ${#names[@]} -eq 0 ]]; then
+          weigh "$PROJECTS" "$PATHS"
+          decide "$runs" "$why"
         fi
-        decide false "#$NUMBER's stack changes none of the paths this check reads: skipped."
+        any=false
+        for name in "${names[@]}"; do
+          weigh "$(jq -r --arg name "$name" '.[$name].projects // ""' <<< "$CHECKS")" "$(jq -r --arg name "$name" '.[$name].paths // ""' <<< "$CHECKS")"
+          answer "$name" "$runs" "${why//[$'\r\n']/ }"
+          [[ "$runs" != true ]] || any=true
+        done
+        finish "$any" "$([[ "$any" == true ]] && echo "#$NUMBER's stack changes something a check reads." || echo "#$NUMBER's stack changes nothing any check reads: skipped.")"

@@ -38,7 +38,8 @@ Decides whether a pull request's checks run: never on a draft, only on the top P
 of a stack (its tree holds every PR below it), and only when the stack impacts the
 Rush projects (or changes the paths) the check reads. A stack into `dev` that pins an
 open project's prerelease is refused (PG-D8). Every reusable workflow below
-takes it as `pr-gate: true`, off by default. See [PR-GATE.md](./pr-gate/PR-GATE.md).
+takes it as `pr-gate: true`, off by default. A repository with several workflows on a pull request asks once, with
+`pr-gate.yml`, and hands each its answer. See [PR-GATE.md](./pr-gate/PR-GATE.md).
 
 ```yaml
 - id: gate
