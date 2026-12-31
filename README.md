@@ -548,6 +548,7 @@ jobs:
 |---|---|---|
 | `project` | required | The Rush project; its folder is where `setup` and `checks` run |
 | `checks` | required | One command per line; every one runs |
+| `parallel` | `1` | How many checks run at a time; see below |
 | `setup` | none | One command per line, before the checks; the first failure stops the job |
 | `postgres` | `false` | The pgvector service, `BE_POSTGRES_URL`, and (`migrate`) the migrations |
 | `migrate` | `true` | With `postgres`: `beplus db migrate` against the service |
@@ -558,6 +559,15 @@ jobs:
 | `timeout-minutes` | `40` | The checks job's |
 | `uix-check` | `false` | Runs `uix-check` (the bin of `@beplus/uix` 0.66.0+) as the first check; see below |
 | `secret-scan` | `true` | gitleaks over the stack's new commits, in a job of its own; see below |
+
+**`parallel: 2`** runs two checks at a time (3 three, and so on). Most checks use one core, and the
+machine has two or more.
+- They start in the order given, and the next one starts when one ends, so put the longest first.
+- Every check still runs, and the result, the annotations and the summary's table are the same. A check's log is
+  printed whole when it ends, not line by line; a run that is cancelled or out of time prints what the unfinished
+  ones had said.
+- Two checks that write the same files must be one line (`run-s -c a b` runs both, one after the other, and fails if
+  either did). Two that need much memory must not meet: the summary says how much of the machine's was in use at most.
 
 **`uix-check: true`** runs the View checks of One View in the app's CI:
 `uix.view-on-uix`, `uix.view-definition`, `uix.filter-coverage`,

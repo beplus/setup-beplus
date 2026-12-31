@@ -3,7 +3,8 @@
 # four rules (test/installs.sh), the shared workflows keep theirs on credentials, skipped checks and expressions
 # (test/workflows.sh), library-publish refuses a version somebody else published and keeps project prereleases out
 # of stage and prod (test/library-publish/run.sh), and app-ci's `secrets` job installs its pinned gitleaks, refuses a wrong checksum, and scans what a stack adds since it left its
-# root, redacted (test/app-ci/secrets.sh); api-pr's `checks` installs its pinned Smithy CLI and refuses a
+# root, redacted (test/app-ci/secrets.sh); its `checks` run every check, one at a time or several, and fail when
+# one does (test/app-ci/checks.sh); api-pr's `checks` installs its pinned Smithy CLI and refuses a
 # wrong checksum (test/api-pr/smithy.sh). The `cli` action's pinned `be` is test-cli.yml's `be-pin`.
 name: Test supply chain
 
@@ -56,6 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: test/workflows.sh
       - run: test/library-publish/run.sh
+      - run: test/app-ci/checks.sh
 
   secret-scan:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
