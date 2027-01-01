@@ -1,0 +1,70 @@
+name: PR gate
+
+# One gate for a pull request with many checks (pr-gate/PR-GATE.md, "One gate for many checks"). Each reusable
+# workflow here can run a gate of its own (`pr-gate: true`), and GitHub bills every job at least a minute: six
+# workflows on one PR are six minutes, also when all six answer "nothing to run". This one job answers for all of
+# them, and a check that does not run never starts.
+#
+#   jobs:
+#     gate:
+#       if: ${{ !github.event.pull_request.draft }}
+#       uses: beplus/setup-beplus/.github/workflows/pr-gate.yml@v2
+#       with:
+#         checks: |
+#           {
+#             "service": { "projects": "@bepluscloud/service" },
+#             "api": { "paths": "packages/data/api/*" }
+#           }
+#     service:
+#       needs: gate
+#       if: ${{ fromJSON(needs.gate.outputs.checks || '{}').service.run == 'true' }}
+#       uses: beplus/setup-beplus/.github/workflows/app-ci.yml@v2
+#       with:
+#         project: "@bepluscloud/service"
+#         gate: ${{ toJSON(fromJSON(needs.gate.outputs.checks).service) }}
+#
+# When the gate fails (PG-D4, PG-D8), its own check is red and no other starts. A ruleset that requires checks by
+# name must require this one as well: the others then report "skipped", which it accepts.
+
+on:
+  workflow_call:
+    inputs:
+      checks:
+        description: >-
+          The checks to answer for: a JSON object, each check's name with its `projects` (Rush projects, separated by
+          spaces) and `paths` (globs, one per line), or neither for a check that every stack's top runs.
+        required: true
+        type: string
+      node-version:
+        description: "Node.js for Rush. Empty: `vars.BE_NODE_VERSION`, else 22.14."
+        required: false
+        type: string
+        default: ""
+    outputs:
+      checks:
+        description: 'A JSON object: each check with `{"run", "root", "top"}`, for the `gate` input of the workflows here.'
+        value: ${{ jobs.gate.outputs.checks }}
+      root:
+        description: "The branch the stack leaves from."
+        value: ${{ jobs.gate.outputs.root }}
+      top:
+        description: "`true` for a ready PR that nothing above it covers."
+        value: ${{ jobs.gate.outputs.top }}
+
+# No `permissions`: the job takes the caller's, which must grant `contents: read` and `pull-requests: read`.
+jobs:
+  gate:
+    name: decide
+    runs-on: ${{ vars.BE_RUNNER_SMALL || 'ubuntu-slim' }}
+    timeout-minutes: 10
+    outputs:
+      checks: ${{ steps.gate.outputs.checks }}
+      root: ${{ steps.gate.outputs.root }}
+      top: ${{ steps.gate.outputs.top }}
+    steps:
+      - id: gate
+        uses: beplus/setup-beplus/pr-gate@v2
+        with:
+          stack: top-only
+          checks: ${{ inputs.checks }}
+          node-version: ${{ inputs.node-version || vars.BE_NODE_VERSION || '22.14' }}

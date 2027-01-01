@@ -26,10 +26,10 @@ echo "app-ci secrets"
 # reads no secret.
 [ "$(yq '.jobs.secrets.if' "$workflow")" = "\${{ !cancelled() && inputs.secret-scan && (needs.plan.result != 'success' || needs.plan.outputs.run == 'true' || needs.plan.outputs.top == 'true') }}" ] \
   && ok "the job runs where checks run, on every stack's top, and with a failed plan" || bad "the job's condition is not what it must be"
-[ "$(yq '.jobs.plan.outputs.top' "$workflow")" = '${{ steps.gate.outputs.top }}' ] && ok "plan hands on whether anything above covers the PR" || bad "plan does not output the gate's top"
+[ "$(yq '.jobs.plan.outputs.top' "$workflow")" = "\${{ fromJSON(inputs.gate || '{}').top || steps.gate.outputs.top }}" ] && ok "plan hands on whether anything above covers the PR" || bad "plan does not output the gate's top"
 [ "$(yq '.on.workflow_call.inputs.secret-scan.default' "$workflow")" = "true" ] && ok "secret-scan is on by default" || bad "secret-scan is not on by default"
 if yq '.jobs.secrets' "$workflow" | grep -Eq '\$\{\{ *secrets\.'; then bad "the job reads a secret"; else ok "the job reads no secret"; fi
-[ "$(yq '.jobs.plan.outputs.root' "$workflow")" = '${{ steps.gate.outputs.root }}' ] && ok "plan hands on the stack's root" || bad "plan does not output the gate's root"
+[ "$(yq '.jobs.plan.outputs.root' "$workflow")" = "\${{ fromJSON(inputs.gate || '{}').root || steps.gate.outputs.root }}" ] && ok "plan hands on the stack's root" || bad "plan does not output the gate's root"
 
 export RUNNER_TEMP="$work/runner" GITHUB_PATH="$work/github_path" GITHUB_STEP_SUMMARY="$work/summary"
 mkdir -p "$RUNNER_TEMP"; : > "$GITHUB_PATH"
